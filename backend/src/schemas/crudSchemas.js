@@ -2,17 +2,16 @@ import { z } from "zod";
 import { HttpError } from "../middleware/errorHandler.js";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const POSITIVE_INT_REGEX = /^[1-9]\d{0,18}$/;
 
 /**
- * Conservative ID validator: accepts either UUID or positive integer strings
- * until the live database PK types are verified via SQL inspection.
+ * Strict UUID record identifier validator matching the verified `uuid` PKs
+ * on `resumes`, `skill_gap_analyses`, and `profiles`.
  */
 export const recordIdSchema = z
   .string()
   .trim()
-  .refine((v) => UUID_REGEX.test(v) || POSITIVE_INT_REGEX.test(v), {
-    message: "Invalid record identifier format",
+  .refine((v) => UUID_REGEX.test(v), {
+    message: "Invalid UUID record identifier",
   });
 
 export function parseRecordId(rawId) {
@@ -59,27 +58,36 @@ export const resumeUpdateSchema = z
     message: "At least one updatable resume field is required",
   });
 
+const nullableTextArray = (maxItems, maxItemLen = 400) =>
+  z
+    .array(z.string().trim().max(maxItemLen))
+    .max(maxItems)
+    .nullable()
+    .optional()
+    .transform((v) => v ?? []);
+
 /**
  * Strict schema for POST /api/skill-gap (saving an analysis to history).
- * Matches `saveSkillGapAnalysis({ resumeData, jobDescription, result })`.
+ * Matches `saveSkillGapAnalysis({ resumeData, jobDescription, result })` and
+ * the verified PostgreSQL `text[]` / `jsonb` column types on `skill_gap_analyses`.
  * Rejects client-supplied `user_id`, `id`, or `created_at`.
  */
 export const skillGapSaveSchema = z
   .object({
-    resumeData: z.record(z.string(), z.unknown()).optional().default({}),
+    resumeData: z.record(z.string(), z.unknown()).nullable().optional().transform((v) => v ?? {}),
     jobDescription: z.string().trim().min(1, "jobDescription is required").max(20_000),
     result: z
       .object({
         job_title: nullableTrimmed(200),
-        match_score: z.coerce.number().min(0).max(100).nullable().optional(),
-        matched_skills: z.array(z.unknown()).max(200).optional().default([]),
-        missing_skills: z.array(z.unknown()).max(200).optional().default([]),
-        jd_required_skills: z.array(z.unknown()).max(200).optional().default([]),
-        strengths: z.array(z.unknown()).max(50).optional().default([]),
-        weaknesses: z.array(z.unknown()).max(50).optional().default([]),
+        match_score: z.coerce.number().int().min(0).max(100).nullable().optional(),
+        matched_skills: nullableTextArray(200, 120),
+        missing_skills: z.array(z.unknown()).max(200).nullable().optional().transform((v) => v ?? []),
+        jd_required_skills: nullableTextArray(200, 120),
+        strengths: nullableTextArray(50, 500),
+        weaknesses: nullableTextArray(50, 500),
         overall_assessment: nullableTrimmed(4000),
-        roadmap: z.array(z.unknown()).max(20).optional().default([]),
-        resume_tips: z.array(z.unknown()).max(50).optional().default([]),
+        roadmap: z.array(z.unknown()).max(20).nullable().optional().transform((v) => v ?? []),
+        resume_tips: nullableTextArray(50, 500),
       })
       .passthrough(),
   })

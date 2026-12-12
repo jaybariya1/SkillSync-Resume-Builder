@@ -386,7 +386,7 @@ describe("Resume CRUD endpoints (/api/resumes)", () => {
       .send({});
     expect(emptyPatch.status).toBe(400);
 
-    for (const badId of ["not-a-valid-id", "0", "-5", "1;DROP"]) {
+    for (const badId of ["not-a-valid-id", "123", "0", "-5", "1;DROP"]) {
       const res = await request(app).get(`/api/resumes/${badId}`).set("Authorization", "Bearer token-user-a");
       expect(res.status).toBe(400);
       expect(res.body.error.code).toBe("VALIDATION_ERROR");
@@ -439,7 +439,7 @@ describe("Resume CRUD endpoints (/api/resumes)", () => {
   it("maps database errors cleanly on resume routes", async () => {
     const { app, db } = buildCrudTestApp();
     db.failNextWith({ code: "22P02", message: "invalid input syntax for type uuid" });
-    const badType = await request(app).get("/api/resumes/123").set("Authorization", "Bearer token-user-a");
+    const badType = await request(app).get(`/api/resumes/${UUID_1}`).set("Authorization", "Bearer token-user-a");
     expect(badType.status).toBe(400);
     expect(badType.body.error.code).toBe("INVALID_INPUT");
 
@@ -533,5 +533,44 @@ describe("Skill Gap CRUD endpoints (/api/skill-gap) & AI rate-limiter separation
     // CRUD endpoints MUST still succeed even after AI quota is exhausted
     expect((await request(app).get("/api/skill-gap").set("Authorization", "Bearer token-user-a")).status).toBe(200);
     expect((await request(app).post("/api/skill-gap").set("Authorization", "Bearer token-user-a").send(sampleSaveBody)).status).toBe(201);
+  });
+
+  it("enforces PostgreSQL text[] string-array validation while allowing null/omitted optional fields", async () => {
+    const { app } = buildCrudTestApp();
+
+    // Non-string item in text[] column (matched_skills) -> 400 VALIDATION_ERROR
+    const badArray = await request(app)
+      .post("/api/skill-gap")
+      .set("Authorization", "Bearer token-user-a")
+      .send({
+        ...sampleSaveBody,
+        result: { ...sampleSaveBody.result, matched_skills: [{ invalid: true }] },
+      });
+    expect(badArray.status).toBe(400);
+    expect(badArray.body.error.code).toBe("VALIDATION_ERROR");
+
+    // Nullable/omitted optional fields preserve DB nullable semantics
+    const nullableOk = await request(app)
+      .post("/api/skill-gap")
+      .set("Authorization", "Bearer token-user-a")
+      .send({
+        resumeData: null,
+        jobDescription: "Senior Engineer role requiring distributed systems.",
+        result: {
+          job_title: null,
+          match_score: null,
+          matched_skills: null,
+          missing_skills: null,
+          jd_required_skills: undefined,
+          strengths: null,
+          weaknesses: null,
+          overall_assessment: null,
+          roadmap: null,
+          resume_tips: null,
+        },
+      });
+    expect(nullableOk.status).toBe(201);
+    expect(nullableOk.body.data.matched_skills).toEqual([]);
+    expect(nullableOk.body.data.match_score).toBeNull();
   });
 });
