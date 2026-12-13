@@ -3,6 +3,7 @@ import request from "supertest";
 import { loadEnv } from "../src/config/env.js";
 import { createApp } from "../src/app.js";
 import { createSupabaseUserClientFactory, mapSupabaseError } from "../src/lib/supabaseUserClient.js";
+import { skillGapSaveSchema } from "../src/schemas/crudSchemas.js";
 
 const TEST_CONFIG = loadEnv({
   NODE_ENV: "test",
@@ -396,6 +397,47 @@ describe("Resume CRUD endpoints (/api/resumes)", () => {
     expect(missing.status).toBe(404);
   });
 
+  it("enforces NOT NULL resume title on create and rejects title: null while allowing omitted title on PATCH", async () => {
+    const { app } = buildCrudTestApp({
+      initialDb: {
+        resumes: [{ id: UUID_1, user_id: "user-a", title: "Initial Title", role: "Dev", content: {} }],
+      },
+    });
+
+    // POST without title -> 400 VALIDATION_ERROR
+    const missingTitle = await request(app)
+      .post("/api/resumes")
+      .set("Authorization", "Bearer token-user-a")
+      .send({ role: "Engineer" });
+    expect(missingTitle.status).toBe(400);
+    expect(missingTitle.body.error.code).toBe("VALIDATION_ERROR");
+
+    // POST with title: null -> 400 VALIDATION_ERROR
+    const nullTitleCreate = await request(app)
+      .post("/api/resumes")
+      .set("Authorization", "Bearer token-user-a")
+      .send({ title: null, role: "Engineer" });
+    expect(nullTitleCreate.status).toBe(400);
+    expect(nullTitleCreate.body.error.code).toBe("VALIDATION_ERROR");
+
+    // PATCH with title: null -> 400 VALIDATION_ERROR
+    const nullTitlePatch = await request(app)
+      .patch(`/api/resumes/${UUID_1}`)
+      .set("Authorization", "Bearer token-user-a")
+      .send({ title: null });
+    expect(nullTitlePatch.status).toBe(400);
+    expect(nullTitlePatch.body.error.code).toBe("VALIDATION_ERROR");
+
+    // PATCH with omitted title -> 200 OK
+    const omittedTitlePatch = await request(app)
+      .patch(`/api/resumes/${UUID_1}`)
+      .set("Authorization", "Bearer token-user-a")
+      .send({ role: "Staff Engineer" });
+    expect(omittedTitlePatch.status).toBe(200);
+    expect(omittedTitlePatch.body.data.role).toBe("Staff Engineer");
+    expect(omittedTitlePatch.body.data.title).toBe("Initial Title");
+  });
+
   it("enforces middleware ordering: auth before 4 MB resume parser, 4 MB allowed on /api/resumes, 1 MB kept on other routes", async () => {
     // Verify default 4 MB config accepts a 1.5 MB base64 profile_photo on /api/resumes (proves 4 MB parser runs before global 1 MB)
     const { app: defaultApp } = buildCrudTestApp();
@@ -535,21 +577,68 @@ describe("Skill Gap CRUD endpoints (/api/skill-gap) & AI rate-limiter separation
     expect((await request(app).post("/api/skill-gap").set("Authorization", "Bearer token-user-a").send(sampleSaveBody)).status).toBe(201);
   });
 
-  it("enforces PostgreSQL text[] string-array validation while allowing null/omitted optional fields", async () => {
+  it("enforces PostgreSQL text[] string-array validation (400-char limit) and preserves null/omitted semantics across all five fields", async () => {
     const { app } = buildCrudTestApp();
+    const textArrayFields = [
+      "matched_skills",
+      "jd_required_skills",
+      "strengths",
+      "weaknesses",
+      "resume_tips",
+    ];
 
-    // Non-string item in text[] column (matched_skills) -> 400 VALIDATION_ERROR
-    const badArray = await request(app)
-      .post("/api/skill-gap")
-      .set("Authorization", "Bearer token-user-a")
-      .send({
+    for (const field of textArrayFields) {
+      // Non-string element -> 400 VALIDATION_ERROR
+      const badType = await request(app)
+        .post("/api/skill-gap")
+        .set("Authorization", "Bearer token-user-a")
+        .send({
+          ...sampleSaveBody,
+          result: { ...sampleSaveBody.result, [field]: [{ invalid: true }] },
+        });
+      expect(badType.status, `${field} should reject non-string item`).toBe(400);
+      expect(badType.body.error.code).toBe("VALIDATION_ERROR");
+
+      // > 400 characters -> 400 VALIDATION_ERROR
+      const tooLong = await request(app)
+        .post("/api/skill-gap")
+        .set("Authorization", "Bearer token-user-a")
+        .send({
+          ...sampleSaveBody,
+          result: { ...sampleSaveBody.result, [field]: ["a".repeat(401)] },
+        });
+      expect(tooLong.status, `${field} should reject >400 char item`).toBe(400);
+      expect(tooLong.body.error.code).toBe("VALIDATION_ERROR");
+
+      // Exactly 400 characters -> accepted
+      const exact400 = skillGapSaveSchema.safeParse({
         ...sampleSaveBody,
-        result: { ...sampleSaveBody.result, matched_skills: [{ invalid: true }] },
+        result: { ...sampleSaveBody.result, [field]: ["a".repeat(400)] },
       });
-    expect(badArray.status).toBe(400);
-    expect(badArray.body.error.code).toBe("VALIDATION_ERROR");
+      expect(exact400.success, `${field} should accept 400 char item`).toBe(true);
+    }
 
-    // Nullable/omitted optional fields preserve DB nullable semantics
+    // Verify Zod schema preserves null as null and omitted fields as omitted (does NOT convert to [])
+    const parsedSemantics = skillGapSaveSchema.parse({
+      resumeData: null,
+      jobDescription: "Senior Engineer role requiring distributed systems.",
+      result: {
+        job_title: null,
+        match_score: null,
+        matched_skills: null,
+        jd_required_skills: undefined,
+        strengths: null,
+        // weaknesses intentionally omitted
+        resume_tips: null,
+      },
+    });
+    expect(parsedSemantics.result.matched_skills).toBeNull();
+    expect(parsedSemantics.result.strengths).toBeNull();
+    expect(parsedSemantics.result.resume_tips).toBeNull();
+    expect(parsedSemantics.result.jd_required_skills).toBeUndefined();
+    expect(Object.prototype.hasOwnProperty.call(parsedSemantics.result, "weaknesses")).toBe(false);
+
+    // Endpoint accepts null and omitted optional fields cleanly
     const nullableOk = await request(app)
       .post("/api/skill-gap")
       .set("Authorization", "Bearer token-user-a")
@@ -561,16 +650,13 @@ describe("Skill Gap CRUD endpoints (/api/skill-gap) & AI rate-limiter separation
           match_score: null,
           matched_skills: null,
           missing_skills: null,
-          jd_required_skills: undefined,
           strengths: null,
-          weaknesses: null,
           overall_assessment: null,
           roadmap: null,
           resume_tips: null,
         },
       });
     expect(nullableOk.status).toBe(201);
-    expect(nullableOk.body.data.matched_skills).toEqual([]);
     expect(nullableOk.body.data.match_score).toBeNull();
   });
 });

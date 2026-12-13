@@ -24,8 +24,7 @@ export function parseRecordId(rawId) {
 
 const nullableTrimmed = (max) => z.string().trim().max(max).nullable().optional();
 
-const resumeFields = {
-  title: nullableTrimmed(200),
+const resumeSharedFields = {
   full_name: nullableTrimmed(200),
   role: nullableTrimmed(150),
   email: nullableTrimmed(254),
@@ -43,28 +42,33 @@ const resumeFields = {
 
 /**
  * Strict schema for POST /api/resumes.
+ * `resumes.title` is NOT NULL in PostgreSQL: creation requires a non-null string (max 200).
  * Rejects client-supplied `user_id`, `id`, `created_at`, or unknown columns.
  */
-export const resumeCreateSchema = z.object(resumeFields).strict();
+export const resumeCreateSchema = z
+  .object({
+    title: z.string().trim().min(1, "title is required").max(200),
+    ...resumeSharedFields,
+  })
+  .strict();
 
 /**
  * Strict schema for PATCH /api/resumes/:id.
+ * `title` may be omitted, but cannot be null (max 200).
  * Rejects empty bodies and client-supplied `user_id`, `id`, `created_at`.
  */
 export const resumeUpdateSchema = z
-  .object(resumeFields)
+  .object({
+    title: z.string().trim().min(1, "title cannot be empty").max(200).optional(),
+    ...resumeSharedFields,
+  })
   .strict()
   .refine((data) => Object.keys(data).some((k) => k !== "updated_at"), {
     message: "At least one updatable resume field is required",
   });
 
-const nullableTextArray = (maxItems, maxItemLen = 400) =>
-  z
-    .array(z.string().trim().max(maxItemLen))
-    .max(maxItems)
-    .nullable()
-    .optional()
-    .transform((v) => v ?? []);
+const nullableTextArray = (maxItems) =>
+  z.array(z.string().trim().max(400)).max(maxItems).nullable().optional();
 
 /**
  * Strict schema for POST /api/skill-gap (saving an analysis to history).
@@ -80,14 +84,14 @@ export const skillGapSaveSchema = z
       .object({
         job_title: nullableTrimmed(200),
         match_score: z.coerce.number().int().min(0).max(100).nullable().optional(),
-        matched_skills: nullableTextArray(200, 120),
+        matched_skills: nullableTextArray(200),
         missing_skills: z.array(z.unknown()).max(200).nullable().optional().transform((v) => v ?? []),
-        jd_required_skills: nullableTextArray(200, 120),
-        strengths: nullableTextArray(50, 500),
-        weaknesses: nullableTextArray(50, 500),
+        jd_required_skills: nullableTextArray(200),
+        strengths: nullableTextArray(50),
+        weaknesses: nullableTextArray(50),
         overall_assessment: nullableTrimmed(4000),
         roadmap: z.array(z.unknown()).max(20).nullable().optional().transform((v) => v ?? []),
-        resume_tips: nullableTextArray(50, 500),
+        resume_tips: nullableTextArray(50),
       })
       .passthrough(),
   })
