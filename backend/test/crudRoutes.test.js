@@ -447,6 +447,8 @@ describe("Resume CRUD endpoints (/api/resumes)", () => {
 
     const validPhotos = [
       "data:image/png;base64,iVBORw0K",
+      "data:image/png;base64,AAA=",
+      "data:image/png;base64,AA==",
       "data:image/jpeg;base64,/9j/4AAQ",
       "data:image/webp;base64,UklGRg==",
       "https://cdn.example.com/photos/avatar.png",
@@ -474,6 +476,10 @@ describe("Resume CRUD endpoints (/api/resumes)", () => {
       "data:text/html;base64,PGh0bWw+", // non-image MIME
       "data:image/png;base64,not!valid!base64", // malformed base64 chars
       "data:image/png;base64,abc", // invalid base64 length (not mod 4)
+      "data:image/png;base64,AB==", // non-canonical 2-char padding bits
+      "data:image/png;base64,AAB=", // non-canonical 1-char padding bits
+      "data:image/png;base64,AA=A", // padding in middle of payload
+      "data:image/png;base64,====", // padding-only payload
       "data:image/png;base64,", // empty base64 payload
       "data:image/png,rawdata", // missing ;base64,
       "http://example.com/avatar.png", // non-HTTPS URL

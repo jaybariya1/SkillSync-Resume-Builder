@@ -49,6 +49,7 @@ import {
   deleteSkillGapAnalysis,
   loadUserResumes,
 } from "../services/skillGapAnalyzer";
+import App from "../App.jsx";
 import Dashboard from "../pages/Dashboard.jsx";
 import { ResumeInfoProvider } from "../context/ResumeInfoContext.jsx";
 import ResumeEditor from "../components/resume/ResumeEditor.jsx";
@@ -231,4 +232,45 @@ describe("ResumeEditor + ResumeInfoContext — failed autosave surfaces Error an
     // Confirm unused resume_draft is never written to localStorage during editing/autosave
     expect(localStorage.getItem("resume_draft")).toBeNull();
   }, 15000);
+});
+
+describe("App — one-time legacy resume_draft cleanup", () => {
+  it("removes obsolete resume_draft on mount without touching other localStorage keys or crashing when storage throws", async () => {
+    localStorage.setItem("resume_draft", JSON.stringify({ id: "old-1", profilePhoto: "data:image/png;base64,AAAA" }));
+    localStorage.setItem("sb-auth-token", "keep-me");
+
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <Routes>
+          <Route path="/" element={<App />}>
+            <Route index element={<div>Home</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => expect(localStorage.getItem("resume_draft")).toBeNull());
+    expect(localStorage.getItem("sb-auth-token")).toBe("keep-me");
+
+    // Verify throwing localStorage does not break rendering on a fresh module load
+    cleanup();
+    const removeSpy = vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
+      throw new DOMException("SecurityError");
+    });
+    vi.resetModules();
+    const { default: FreshApp } = await import("../App.jsx");
+    expect(() =>
+      render(
+        <MemoryRouter initialEntries={["/"]}>
+          <Routes>
+            <Route path="/" element={<FreshApp />}>
+              <Route index element={<div>Safe Home</div>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      )
+    ).not.toThrow();
+    expect(screen.getByText("Safe Home")).toBeTruthy();
+    removeSpy.mockRestore();
+  });
 });

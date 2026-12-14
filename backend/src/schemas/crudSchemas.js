@@ -26,17 +26,17 @@ const nullableTrimmed = (max) => z.string().trim().max(max).nullable().optional(
 
 const PROFILE_PHOTO_MAX_CHARS = 3_200_000;
 const PROFILE_PHOTO_URL_MAX_CHARS = 2048;
-const IMAGE_DATA_URL_REGEX = /^data:image\/(?:png|jpeg|jpg|webp);base64,([A-Za-z0-9+/]+={0,2})$/i;
+// Strict RFC 4648 canonical Base64 data URL (validates MIME, mod-4 length, and canonical padding bits)
+const IMAGE_DATA_URL_REGEX =
+  /^data:image\/(?:png|jpeg|jpg|webp);base64,(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=|[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{4})$/i;
 
 export function isValidProfilePhoto(value) {
   if (typeof value !== "string") return false;
   if (value === "") return true;
   if (value.length > PROFILE_PHOTO_MAX_CHARS) return false;
 
-  const dataMatch = value.match(IMAGE_DATA_URL_REGEX);
-  if (dataMatch) {
-    const base64Payload = dataMatch[1];
-    return base64Payload.length >= 4 && base64Payload.length % 4 === 0;
+  if (IMAGE_DATA_URL_REGEX.test(value)) {
+    return true;
   }
 
   if (/^https:\/\//i.test(value)) {
