@@ -438,6 +438,69 @@ describe("Resume CRUD endpoints (/api/resumes)", () => {
     expect(omittedTitlePatch.body.data.title).toBe("Initial Title");
   });
 
+  it("validates profile_photo on create and PATCH (PNG/JPEG/WebP Base64, HTTPS URL, null, empty; rejects invalid/malformed/oversized)", async () => {
+    const { app } = buildCrudTestApp({
+      initialDb: {
+        resumes: [{ id: UUID_1, user_id: "user-a", title: "Photo Resume", content: {} }],
+      },
+    });
+
+    const validPhotos = [
+      "data:image/png;base64,iVBORw0K",
+      "data:image/jpeg;base64,/9j/4AAQ",
+      "data:image/webp;base64,UklGRg==",
+      "https://cdn.example.com/photos/avatar.png",
+      "",
+      null,
+    ];
+
+    for (const photo of validPhotos) {
+      const created = await request(app)
+        .post("/api/resumes")
+        .set("Authorization", "Bearer token-user-a")
+        .send({ title: "Valid Photo", profile_photo: photo });
+      expect(created.status, `POST should accept ${String(photo).slice(0, 32)}`).toBe(201);
+
+      const patched = await request(app)
+        .patch(`/api/resumes/${UUID_1}`)
+        .set("Authorization", "Bearer token-user-a")
+        .send({ profile_photo: photo });
+      expect(patched.status, `PATCH should accept ${String(photo).slice(0, 32)}`).toBe(200);
+    }
+
+    const invalidPhotos = [
+      "data:image/svg+xml;base64,PHN2Zz4=", // unsupported MIME (XSS risk)
+      "data:image/gif;base64,R0lGODlh", // unsupported MIME
+      "data:text/html;base64,PGh0bWw+", // non-image MIME
+      "data:image/png;base64,not!valid!base64", // malformed base64 chars
+      "data:image/png;base64,abc", // invalid base64 length (not mod 4)
+      "data:image/png;base64,", // empty base64 payload
+      "data:image/png,rawdata", // missing ;base64,
+      "http://example.com/avatar.png", // non-HTTPS URL
+      "javascript:alert(1)", // executable URI
+      "https://user:pass@example.com/avatar.png", // credentials in URL
+      "https://example.com/my photo.png", // whitespace in URL
+      "just-an-arbitrary-string", // plain string
+      "data:image/png;base64," + "A".repeat(3_200_000), // exceeds 3.2M char limit
+    ];
+
+    for (const badPhoto of invalidPhotos) {
+      const created = await request(app)
+        .post("/api/resumes")
+        .set("Authorization", "Bearer token-user-a")
+        .send({ title: "Invalid Photo", profile_photo: badPhoto });
+      expect(created.status, `POST should reject ${badPhoto.slice(0, 40)}`).toBe(400);
+      expect(created.body.error.code).toBe("VALIDATION_ERROR");
+
+      const patched = await request(app)
+        .patch(`/api/resumes/${UUID_1}`)
+        .set("Authorization", "Bearer token-user-a")
+        .send({ profile_photo: badPhoto });
+      expect(patched.status, `PATCH should reject ${badPhoto.slice(0, 40)}`).toBe(400);
+      expect(patched.body.error.code).toBe("VALIDATION_ERROR");
+    }
+  });
+
   it("enforces middleware ordering: auth before 4 MB resume parser, 4 MB allowed on /api/resumes, 1 MB kept on other routes", async () => {
     // Verify default 4 MB config accepts a 1.5 MB base64 profile_photo on /api/resumes (proves 4 MB parser runs before global 1 MB)
     const { app: defaultApp } = buildCrudTestApp();
@@ -638,8 +701,11 @@ describe("Skill Gap CRUD endpoints (/api/skill-gap) & AI rate-limiter separation
     expect(parsedSemantics.result.jd_required_skills).toBeUndefined();
     expect(Object.prototype.hasOwnProperty.call(parsedSemantics.result, "weaknesses")).toBe(false);
 
-    // Endpoint accepts null and omitted optional fields cleanly
-    const nullableOk = await request(app)
+    // Endpoint preserves explicit null values and omits undefined properties in the DB insert payload
+    const { app: app2, db: db2 } = buildCrudTestApp();
+
+    // 1. Explicit null for all 5 text[] fields -> inserted as null (not [])
+    const allNullRes = await request(app2)
       .post("/api/skill-gap")
       .set("Authorization", "Bearer token-user-a")
       .send({
@@ -649,14 +715,50 @@ describe("Skill Gap CRUD endpoints (/api/skill-gap) & AI rate-limiter separation
           job_title: null,
           match_score: null,
           matched_skills: null,
-          missing_skills: null,
+          jd_required_skills: null,
           strengths: null,
-          overall_assessment: null,
-          roadmap: null,
+          weaknesses: null,
           resume_tips: null,
         },
       });
-    expect(nullableOk.status).toBe(201);
-    expect(nullableOk.body.data.match_score).toBeNull();
+    expect(allNullRes.status).toBe(201);
+    const nullInsertPayload = db2.queryLog[db2.queryLog.length - 1].payload;
+    for (const field of textArrayFields) {
+      expect(Object.prototype.hasOwnProperty.call(nullInsertPayload, field), `${field} key should exist`).toBe(true);
+      expect(nullInsertPayload[field], `${field} should remain null`).toBeNull();
+    }
+
+    // 2. Omitted properties for all 5 text[] fields -> omitted from insert payload so DB defaults apply
+    const omittedRes = await request(app2)
+      .post("/api/skill-gap")
+      .set("Authorization", "Bearer token-user-a")
+      .send({
+        jobDescription: "Senior Engineer role requiring distributed systems.",
+        result: {
+          job_title: "Staff Engineer",
+          match_score: 70,
+        },
+      });
+    expect(omittedRes.status).toBe(201);
+    const omittedInsertPayload = db2.queryLog[db2.queryLog.length - 1].payload;
+    for (const field of textArrayFields) {
+      expect(
+        Object.prototype.hasOwnProperty.call(omittedInsertPayload, field),
+        `${field} should be omitted from insert payload`
+      ).toBe(false);
+    }
+
+    // 3. Actual arrays for all 5 text[] fields -> preserved as arrays
+    const arrayRes = await request(app2)
+      .post("/api/skill-gap")
+      .set("Authorization", "Bearer token-user-a")
+      .send(sampleSaveBody);
+    expect(arrayRes.status).toBe(201);
+    const arrayInsertPayload = db2.queryLog[db2.queryLog.length - 1].payload;
+    expect(arrayInsertPayload.matched_skills).toEqual(["React", "Node.js"]);
+    expect(arrayInsertPayload.jd_required_skills).toEqual(["React", "Node.js", "Docker"]);
+    expect(arrayInsertPayload.strengths).toEqual(["Strong JS"]);
+    expect(arrayInsertPayload.weaknesses).toEqual(["No Docker"]);
+    expect(arrayInsertPayload.resume_tips).toEqual(["Add metrics"]);
   });
 });

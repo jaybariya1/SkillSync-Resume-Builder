@@ -1,10 +1,8 @@
-import React, { createContext, useState, useEffect } from "react";
+import React, { createContext, useState } from "react";
 import { buildPayload, rowToResumeData } from "../lib/resumePayload";
 import { createResume, getResumeById, updateResume } from "../services/resumeApi";
 
 export const ResumeInfoContext = createContext();
-
-const LOCAL_DRAFT_KEY = "resume_draft";
 
 export const ResumeInfoProvider = ({ children }) => {
   const [resumeData, setResumeData] = useState({
@@ -47,15 +45,7 @@ export const ResumeInfoProvider = ({ children }) => {
   const [isGenerating, setIsGenerating] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  // Persist draft when there's a valid saved resume
-  useEffect(() => {
-    if (resumeData?.id) {
-      localStorage.setItem(LOCAL_DRAFT_KEY, JSON.stringify(resumeData));
-    }
-  }, [resumeData]);
-
   const clearDraft = () => {
-    localStorage.removeItem(LOCAL_DRAFT_KEY);
     setResumeData((prev) => ({ ...prev, id: null }));
   };
 

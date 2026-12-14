@@ -180,7 +180,6 @@ export default function ResumeStartModal({ onSelect, onClose }) {
   const applyUploadedResume = () => {
     if (!parsedData) return;
     const normalized = normalizeResumeData(parsedData);
-    localStorage.removeItem("resume_draft");
     setResumeData({
       id: null, title: "", website: "",
       hideSkillLevel: false, certifications: [],
@@ -214,7 +213,6 @@ export default function ResumeStartModal({ onSelect, onClose }) {
   const applyLinkedinData = () => {
     if (!parsedData) return;
     const normalized = normalizeResumeData(parsedData);
-    localStorage.removeItem("resume_draft");
     setResumeData({
       id: null, title: "", website: "",
       hideSkillLevel: false, certifications: [],

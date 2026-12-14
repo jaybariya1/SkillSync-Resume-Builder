@@ -70,16 +70,19 @@ export function createSkillGapRouter({ requireAuth, aiRateLimiter, gemini, creat
       job_title: result?.job_title || null,
       job_description: jobDescription,
       match_score: result?.match_score ?? null,
-      matched_skills: result?.matched_skills || [],
       missing_skills: result?.missing_skills || [],
-      jd_required_skills: result?.jd_required_skills || [],
-      strengths: result?.strengths || [],
-      weaknesses: result?.weaknesses || [],
       overall_assessment: result?.overall_assessment || null,
       roadmap: result?.roadmap || [],
-      resume_tips: result?.resume_tips || [],
       resume_snapshot: resumeData || {},
     };
+
+    // Preserve explicit null values and omit undefined properties so PostgreSQL
+    // column defaults (`'{}'::text[]`) apply naturally when fields are omitted.
+    for (const field of ["matched_skills", "jd_required_skills", "strengths", "weaknesses", "resume_tips"]) {
+      if (result && Object.prototype.hasOwnProperty.call(result, field) && result[field] !== undefined) {
+        record[field] = result[field];
+      }
+    }
 
     const { data, error } = await supabase
       .from("skill_gap_analyses")

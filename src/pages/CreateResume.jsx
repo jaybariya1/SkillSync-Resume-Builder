@@ -15,7 +15,6 @@ function CreateResumeInner({ mode  }) {
   // "prefilled" → modal already called setResumeData with parsed data, just open editor
   const handleSelect = (selectedMode) => {
     if (selectedMode === "scratch") {
-      localStorage.removeItem("resume_draft");
       setResumeData({
         id: null, title: "", firstName: "", lastName: "",
         email: "", phone: "", city: "", country: "", location: "",
@@ -26,7 +25,7 @@ function CreateResumeInner({ mode  }) {
         volunteer: [], awards: [],
       });
     }
-    // "prefilled": modal already set resumeData + cleared localStorage — just open editor
+    // "prefilled": modal already set resumeData — just open editor
     setReady(true);
   };
 

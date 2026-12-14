@@ -423,10 +423,6 @@ export default function Dashboard() {
     try {
       await deleteResume(id);
       setResumes(prev => prev.filter(r => r.id !== id));
-      try {
-        const draft = JSON.parse(localStorage.getItem("resume_draft") || "{}");
-        if (draft?.id === id) localStorage.removeItem("resume_draft");
-      } catch (_) {}
     } catch {
       alert("Could not delete resume. Please try again.");
     }

@@ -24,6 +24,43 @@ export function parseRecordId(rawId) {
 
 const nullableTrimmed = (max) => z.string().trim().max(max).nullable().optional();
 
+const PROFILE_PHOTO_MAX_CHARS = 3_200_000;
+const PROFILE_PHOTO_URL_MAX_CHARS = 2048;
+const IMAGE_DATA_URL_REGEX = /^data:image\/(?:png|jpeg|jpg|webp);base64,([A-Za-z0-9+/]+={0,2})$/i;
+
+export function isValidProfilePhoto(value) {
+  if (typeof value !== "string") return false;
+  if (value === "") return true;
+  if (value.length > PROFILE_PHOTO_MAX_CHARS) return false;
+
+  const dataMatch = value.match(IMAGE_DATA_URL_REGEX);
+  if (dataMatch) {
+    const base64Payload = dataMatch[1];
+    return base64Payload.length >= 4 && base64Payload.length % 4 === 0;
+  }
+
+  if (/^https:\/\//i.test(value)) {
+    if (value.length > PROFILE_PHOTO_URL_MAX_CHARS || /\s/.test(value)) return false;
+    try {
+      const parsed = new URL(value);
+      return parsed.protocol === "https:" && Boolean(parsed.hostname) && !parsed.username && !parsed.password;
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
+}
+
+const profilePhotoSchema = z
+  .string()
+  .max(PROFILE_PHOTO_MAX_CHARS)
+  .refine(isValidProfilePhoto, {
+    message: "profile_photo must be a valid PNG, JPEG, or WebP Base64 data URL or an HTTPS URL",
+  })
+  .nullable()
+  .optional();
+
 const resumeSharedFields = {
   full_name: nullableTrimmed(200),
   role: nullableTrimmed(150),
@@ -34,7 +71,7 @@ const resumeSharedFields = {
   section_titles: z.record(z.string().max(40), z.string().max(120)).nullable().optional(),
   hide_skill_level: z.boolean().nullable().optional(),
   // Up to ~3.2M chars to accommodate base64 data URLs of 2 MB images
-  profile_photo: z.string().max(3_200_000).nullable().optional(),
+  profile_photo: profilePhotoSchema,
   content: z.record(z.string(), z.unknown()).nullable().optional(),
   // Accepted if sent by existing client mappers, but always overwritten server-side
   updated_at: z.string().max(64).optional(),

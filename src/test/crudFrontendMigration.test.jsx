@@ -123,7 +123,7 @@ describe("resumeApi & skillGapAnalyzer Express CRUD services", () => {
   });
 });
 
-describe("Dashboard CRUD — duplication preserves customizations & deletion cleans draft", () => {
+describe("Dashboard CRUD — duplication preserves customizations & deletion works without resume_draft", () => {
   it("duplicates resume with step_order, section_titles, hide_skill_level and NO user_id, and deletes cleanly", async () => {
     const resumeRow = {
       id: "res-100",
@@ -154,8 +154,6 @@ describe("Dashboard CRUD — duplication preserves customizations & deletion cle
     });
     mockApi.apiDelete.mockResolvedValueOnce({ id: "res-100", deleted: true });
 
-    localStorage.setItem("resume_draft", JSON.stringify({ id: "res-100", title: "Staff Resume" }));
-
     render(
       <MemoryRouter initialEntries={["/dashboard"]}>
         <Routes>
@@ -179,12 +177,12 @@ describe("Dashboard CRUD — duplication preserves customizations & deletion cle
     expect(dupPayload.hide_skill_level).toBe(true);
     expect(dupPayload.accent_color).toBe("#f97316");
 
-    // Delete original resume ("Delete Resume" -> "Confirm Delete?") and confirm matching resume_draft is removed
+    // Delete original resume ("Delete Resume" -> "Confirm Delete?")
     const deleteButtons = screen.getAllByRole("button", { name: /delete resume/i });
     fireEvent.click(deleteButtons[1]); // original is second after copy prepended
     fireEvent.click(screen.getByRole("button", { name: /confirm delete\?/i }));
     await waitFor(() => expect(mockApi.apiDelete).toHaveBeenCalledWith("/api/resumes/res-100"));
-    expect(localStorage.getItem("resume_draft")).toBeNull();
+    expect(screen.queryByText("Staff Resume")).toBeNull();
   });
 });
 
@@ -230,5 +228,7 @@ describe("ResumeEditor + ResumeInfoContext — failed autosave surfaces Error an
     expect(mockApi.apiPatch.mock.calls[0][0]).toBe("/api/resumes/res-777");
     expect(mockApi.apiPatch.mock.calls[0][1].user_id).toBeUndefined();
     expect(mockApi.apiPost).toHaveBeenCalledTimes(2);
+    // Confirm unused resume_draft is never written to localStorage during editing/autosave
+    expect(localStorage.getItem("resume_draft")).toBeNull();
   }, 15000);
 });
