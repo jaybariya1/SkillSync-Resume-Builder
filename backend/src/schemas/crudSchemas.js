@@ -28,15 +28,46 @@ const PROFILE_PHOTO_MAX_CHARS = 3_200_000;
 const PROFILE_PHOTO_URL_MAX_CHARS = 2048;
 // Strict RFC 4648 canonical Base64 data URL (validates MIME, mod-4 length, and canonical padding bits)
 const IMAGE_DATA_URL_REGEX =
-  /^data:image\/(?:png|jpeg|jpg|webp);base64,(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=|[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{4})$/i;
+  /^data:image\/(png|jpeg|jpg|webp);base64,(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=|[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{4})$/i;
+
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+function hasMatchingImageSignature(subtype, base64Header) {
+  const bytes = Buffer.from(base64Header, "base64");
+  if (subtype === "png") {
+    return bytes.length >= 8 && PNG_SIGNATURE.every((b, i) => bytes[i] === b);
+  }
+  if (subtype === "jpeg" || subtype === "jpg") {
+    return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  }
+  if (subtype === "webp") {
+    return (
+      bytes.length >= 12 &&
+      bytes[0] === 0x52 && // R
+      bytes[1] === 0x49 && // I
+      bytes[2] === 0x46 && // F
+      bytes[3] === 0x46 && // F
+      bytes[8] === 0x57 && // W
+      bytes[9] === 0x45 && // E
+      bytes[10] === 0x42 && // B
+      bytes[11] === 0x50 // P
+    );
+  }
+  return false;
+}
 
 export function isValidProfilePhoto(value) {
   if (typeof value !== "string") return false;
   if (value === "") return true;
   if (value.length > PROFILE_PHOTO_MAX_CHARS) return false;
 
-  if (IMAGE_DATA_URL_REGEX.test(value)) {
-    return true;
+  const dataMatch = value.match(IMAGE_DATA_URL_REGEX);
+  if (dataMatch) {
+    const subtype = dataMatch[1].toLowerCase();
+    const commaIdx = value.indexOf(",");
+    // Decode only the first 16 Base64 chars (up to 12 bytes) to verify magic bytes with bounded memory
+    const base64Header = value.slice(commaIdx + 1, commaIdx + 17);
+    return hasMatchingImageSignature(subtype, base64Header);
   }
 
   if (/^https:\/\//i.test(value)) {

@@ -445,12 +445,21 @@ describe("Resume CRUD endpoints (/api/resumes)", () => {
       },
     });
 
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+    const pngPad1Bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00]);
+    const pngPad2Bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+    const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+    const webpBytes = Buffer.from("RIFF\x24\x00\x00\x00WEBPVP8 ", "latin1");
+    const riffWaveBytes = Buffer.from("RIFF\x24\x00\x00\x00WAVEfmt ", "latin1");
+    const textBytes = Buffer.from("Hello world, this is plain text not an image!");
+
     const validPhotos = [
-      "data:image/png;base64,iVBORw0K",
-      "data:image/png;base64,AAA=",
-      "data:image/png;base64,AA==",
-      "data:image/jpeg;base64,/9j/4AAQ",
-      "data:image/webp;base64,UklGRg==",
+      `data:image/png;base64,${pngBytes.toString("base64")}`,
+      `data:image/png;base64,${pngPad1Bytes.toString("base64")}`,
+      `data:image/png;base64,${pngPad2Bytes.toString("base64")}`,
+      `data:image/jpeg;base64,${jpegBytes.toString("base64")}`,
+      `data:image/jpg;base64,${jpegBytes.toString("base64")}`,
+      `data:image/webp;base64,${webpBytes.toString("base64")}`,
       "https://cdn.example.com/photos/avatar.png",
       "",
       null,
@@ -471,6 +480,13 @@ describe("Resume CRUD endpoints (/api/resumes)", () => {
     }
 
     const invalidPhotos = [
+      `data:image/png;base64,${jpegBytes.toString("base64")}`, // PNG MIME with JPEG bytes
+      `data:image/jpeg;base64,${pngBytes.toString("base64")}`, // JPEG MIME with PNG bytes
+      `data:image/webp;base64,${pngBytes.toString("base64")}`, // WebP MIME with PNG bytes
+      `data:image/webp;base64,${riffWaveBytes.toString("base64")}`, // WebP MIME with RIFF/WAVE non-WebP bytes
+      `data:image/png;base64,${textBytes.toString("base64")}`, // Valid Base64 ordinary text (PNG MIME)
+      `data:image/jpeg;base64,${textBytes.toString("base64")}`, // Valid Base64 ordinary text (JPEG MIME)
+      `data:image/webp;base64,${textBytes.toString("base64")}`, // Valid Base64 ordinary text (WebP MIME)
       "data:image/svg+xml;base64,PHN2Zz4=", // unsupported MIME (XSS risk)
       "data:image/gif;base64,R0lGODlh", // unsupported MIME
       "data:text/html;base64,PGh0bWw+", // non-image MIME
@@ -487,7 +503,7 @@ describe("Resume CRUD endpoints (/api/resumes)", () => {
       "https://user:pass@example.com/avatar.png", // credentials in URL
       "https://example.com/my photo.png", // whitespace in URL
       "just-an-arbitrary-string", // plain string
-      "data:image/png;base64," + "A".repeat(3_200_000), // exceeds 3.2M char limit
+      `data:image/png;base64,${pngBytes.toString("base64")}${"A".repeat(3_200_000)}`, // exceeds 3.2M char limit
     ];
 
     for (const badPhoto of invalidPhotos) {
@@ -508,9 +524,10 @@ describe("Resume CRUD endpoints (/api/resumes)", () => {
   });
 
   it("enforces middleware ordering: auth before 4 MB resume parser, 4 MB allowed on /api/resumes, 1 MB kept on other routes", async () => {
-    // Verify default 4 MB config accepts a 1.5 MB base64 profile_photo on /api/resumes (proves 4 MB parser runs before global 1 MB)
+    // Verify default 4 MB config accepts a 1.5 MB valid PNG base64 profile_photo on /api/resumes (proves 4 MB parser runs before global 1 MB)
     const { app: defaultApp } = buildCrudTestApp();
-    const photo15Mb = "data:image/png;base64," + "A".repeat(1_500_000);
+    const pngHeaderB64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]).toString("base64");
+    const photo15Mb = `data:image/png;base64,${pngHeaderB64}${"A".repeat(1_500_000)}`;
     const okLarge = await request(defaultApp)
       .post("/api/resumes")
       .set("Authorization", "Bearer token-user-a")
