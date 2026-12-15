@@ -60,7 +60,38 @@ export function parsePageMargin(pageMargin) {
   return { paddingY: y, paddingX: x, css: `${y}px ${x}px` };
 }
 
-export function formatFullLocation({ location = "", city = "", country = "", pinCode = "" } = {}) {
+export const DEFAULT_SKILL_LEVEL = 2;
+export const MIN_SKILL_LEVEL = 0;
+export const MAX_SKILL_LEVEL = 3;
+
+/**
+ * Normalize a skill level to an integer in [0, 3].
+ * Accepts finite numbers and numeric strings (rounded and clamped to 0..3).
+ * Falls back to DEFAULT_SKILL_LEVEL (2) when missing, invalid, or non-numeric.
+ */
+export function normalizeSkillLevel(value, fallback = DEFAULT_SKILL_LEVEL) {
+  let num;
+  if (typeof value === "number") {
+    num = value;
+  } else if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed === "") return fallback;
+    num = Number(trimmed);
+  } else {
+    return fallback;
+  }
+
+  if (!Number.isFinite(num)) {
+    return fallback;
+  }
+
+  const rounded = Math.round(num);
+  if (rounded <= MIN_SKILL_LEVEL) return MIN_SKILL_LEVEL;
+  if (rounded >= MAX_SKILL_LEVEL) return MAX_SKILL_LEVEL;
+  return rounded;
+}
+
+export function formatFullLocation({ location = "", city = "", country = "", pinCode = "", fullLocation = "" } = {}) {
   if (typeof location === "string" && location.trim()) {
     return location.trim();
   }
@@ -70,7 +101,9 @@ export function formatFullLocation({ location = "", city = "", country = "", pin
     .join(", ");
   const pin = typeof pinCode === "string" ? pinCode.trim() : "";
   if (cityCountry && pin) return `${cityCountry} ${pin}`;
-  return cityCountry || pin || "";
+  if (cityCountry || pin) return cityCountry || pin;
+  // Backward compatibility for legacy records that only stored `fullLocation`
+  return typeof fullLocation === "string" && fullLocation.trim() ? fullLocation.trim() : "";
 }
 
 function asArray(val) {
@@ -83,16 +116,16 @@ function asStr(val) {
 
 export function normalizeSkill(item, index = 0) {
   if (typeof item === "string") {
-    return { id: `skill-${index}`, name: item, level: 2 };
+    return { id: `skill-${index}`, name: item, level: DEFAULT_SKILL_LEVEL };
   }
   if (!item || typeof item !== "object") {
-    return { id: `skill-${index}`, name: "", level: 2 };
+    return { id: `skill-${index}`, name: "", level: DEFAULT_SKILL_LEVEL };
   }
   return {
     ...item,
     id: item.id ?? `skill-${index}`,
-    name: asStr(item.name),
-    level: typeof item.level === "number" ? item.level : 2,
+    name: asStr(item.name || item.skill),
+    level: normalizeSkillLevel(item.level),
   };
 }
 
@@ -206,7 +239,13 @@ export function normalizeResumeData(raw = {}) {
   const city = asStr(src.city);
   const country = asStr(src.country);
   const pinCode = asStr(src.pinCode);
-  const fullLocation = formatFullLocation({ location, city, country, pinCode });
+  const fullLocation = formatFullLocation({
+    location,
+    city,
+    country,
+    pinCode,
+    fullLocation: src.fullLocation,
+  });
 
   const rawProjects = Array.isArray(src.project)
     ? src.project

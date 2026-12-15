@@ -139,7 +139,7 @@ describe("Dashboard CRUD — duplication preserves customizations & deletion wor
       hide_skill_level: true,
       profile_photo: null,
       updated_at: "2026-06-01T00:00:00Z",
-      content: { summary: "Experienced engineer" },
+      content: { summary: "Experienced engineer", city: "Boston", country: "USA", fullLocation: "Boston, USA" },
     };
 
     mockApi.apiGet.mockImplementation((path) => {
@@ -177,6 +177,10 @@ describe("Dashboard CRUD — duplication preserves customizations & deletion wor
     expect(dupPayload.section_titles).toEqual({ 1: "Profile", 4: "Tech Stack" });
     expect(dupPayload.hide_skill_level).toBe(true);
     expect(dupPayload.accent_color).toBe("#f97316");
+    // Duplication must not reintroduce newly persisted fullLocation
+    expect(Object.prototype.hasOwnProperty.call(dupPayload.content, "fullLocation")).toBe(false);
+    expect(dupPayload.content.city).toBe("Boston");
+    expect(dupPayload.content.country).toBe("USA");
 
     // Delete original resume ("Delete Resume" -> "Confirm Delete?")
     const deleteButtons = screen.getAllByRole("button", { name: /delete resume/i });
@@ -184,6 +188,53 @@ describe("Dashboard CRUD — duplication preserves customizations & deletion wor
     fireEvent.click(screen.getByRole("button", { name: /confirm delete\?/i }));
     await waitFor(() => expect(mockApi.apiDelete).toHaveBeenCalledWith("/api/resumes/res-100"));
     expect(screen.queryByText("Staff Resume")).toBeNull();
+  });
+
+  it("preserves legacy-only fullLocation into canonical location when duplicating from Dashboard", async () => {
+    const legacyResumeRow = {
+      id: "res-legacy-loc",
+      title: "Legacy Resume",
+      full_name: "Alan Turing",
+      role: "Mathematician",
+      email: "alan@example.com",
+      template_id: "modern",
+      accent_color: "#f97316",
+      step_order: [1, 2, 3, 4, 5],
+      section_titles: {},
+      hide_skill_level: false,
+      profile_photo: null,
+      updated_at: "2026-06-01T00:00:00Z",
+      content: { summary: "Legacy bio", fullLocation: "  Manchester, UK  " },
+    };
+
+    mockApi.apiGet.mockImplementation((path) => {
+      if (path === "/api/resumes") return Promise.resolve([legacyResumeRow]);
+      if (path === "/api/skill-gap") return Promise.resolve([]);
+      return Promise.resolve([]);
+    });
+    mockApi.apiPost.mockResolvedValueOnce({
+      ...legacyResumeRow,
+      id: "res-legacy-copy",
+      title: "Legacy Resume (Copy)",
+      content: { summary: "Legacy bio", location: "Manchester, UK" },
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/dashboard"]}>
+        <Routes>
+          <Route path="/dashboard" element={<Dashboard />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => expect(screen.getByText("Legacy Resume")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: /copy resume/i }));
+    await waitFor(() => expect(screen.getByText("Legacy Resume (Copy)")).toBeTruthy());
+
+    const dupPayload = mockApi.apiPost.mock.calls[0][1];
+    expect(Object.prototype.hasOwnProperty.call(dupPayload.content, "fullLocation")).toBe(false);
+    expect(dupPayload.content.location).toBe("Manchester, UK");
+    expect(dupPayload.content.summary).toBe("Legacy bio");
   });
 });
 

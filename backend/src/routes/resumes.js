@@ -7,6 +7,7 @@ import {
   resumeCreateSchema,
   resumeUpdateSchema,
 } from "../schemas/crudSchemas.js";
+import { sanitizeResumeContent } from "../services/resumeSanitizer.js";
 
 const RESUME_LIST_COLUMNS = [
   "id",
@@ -84,7 +85,7 @@ export function createResumesRouter({ createUserClient }) {
       section_titles: body.section_titles ?? {},
       hide_skill_level: body.hide_skill_level ?? false,
       profile_photo: body.profile_photo ?? null,
-      content: body.content ?? {},
+      content: body.content ? sanitizeResumeContent(body.content) : {},
       // Always derived server-side; never trusted from client
       user_id: req.user.id,
       updated_at: new Date().toISOString(),
@@ -110,6 +111,9 @@ export function createResumesRouter({ createUserClient }) {
       ...updates,
       updated_at: new Date().toISOString(),
     };
+    if (updates.content && typeof updates.content === "object") {
+      patch.content = sanitizeResumeContent(updates.content);
+    }
 
     const { data, error } = await supabase
       .from("resumes")

@@ -7,6 +7,7 @@ import { Trash, Plus, Sparkles, RefreshCw, GripVertical, ChevronUp } from "lucid
 import { suggestSkills } from "../../../services/aiGenerator";
 import { useDragSort } from "../../../hooks/useDragSort";
 import { useScrollContext } from "../../../context/ScrollContext";
+import { normalizeSkillLevel } from "../../../lib/resumeSchema";
 
 const levels = ["Beginner", "Intermediate", "Advanced", "Expert"];
 const levelColors     = ["bg-blue-400", "bg-yellow-400", "bg-orange-400", "bg-green-500"];
@@ -14,7 +15,8 @@ const levelTextColors = ["text-blue-600", "text-yellow-600", "text-orange-600", 
 
 const SkillLevelBar = ({ skillId, currentLevel, onChange }) => {
   const [hovered, setHovered] = useState(null);
-  const displayLevel = hovered !== null ? hovered : currentLevel;
+  const safeLevel = normalizeSkillLevel(currentLevel);
+  const displayLevel = hovered !== null ? hovered : safeLevel;
   return (
     <div className="mt-2.5">
       <p className="text-xs text-muted-foreground mb-1.5">
@@ -29,7 +31,7 @@ const SkillLevelBar = ({ skillId, currentLevel, onChange }) => {
             title={label}
             className={`flex-1 h-5 rounded transition-all duration-150 border ${
               i <= displayLevel ? `${levelColors[i]} border-transparent` : "bg-gray-100 border-gray-200 hover:bg-gray-200"
-            } ${i === currentLevel && hovered === null ? "ring-2 ring-offset-1 ring-orange-400" : ""}`}
+            } ${i === safeLevel && hovered === null ? "ring-2 ring-offset-1 ring-orange-400" : ""}`}
           />
         ))}
       </div>
@@ -78,7 +80,10 @@ const SkillsStep = () => {
   const updateSkillName  = (id, value) =>
     setResumeData((prev) => ({ ...prev, skills: prev.skills.map((s) => s.id === id ? { ...s, name: value } : s) }));
   const updateSkillLevel = (id, level) =>
-    setResumeData((prev) => ({ ...prev, skills: prev.skills.map((s) => s.id === id ? { ...s, level } : s) }));
+    setResumeData((prev) => ({
+      ...prev,
+      skills: prev.skills.map((s) => (s.id === id ? { ...s, level: normalizeSkillLevel(level) } : s)),
+    }));
 
   const toggleCollapse = (id) =>
     setCollapsed(prev => ({ ...prev, [id]: !prev[id] }));

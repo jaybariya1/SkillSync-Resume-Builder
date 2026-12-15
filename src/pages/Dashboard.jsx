@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { loadSkillGapAnalyses } from "../services/skillGapAnalyzer";
 import { createResume, deleteResume, listResumes } from "../services/resumeApi";
+import { stripDerivedFullLocation } from "../lib/resumePayload";
 import { filterAndSortResumes, RESUME_FILTER_OPTIONS } from "../lib/dashboardUtils";
 import { template } from "lodash";
 
@@ -430,6 +431,9 @@ export default function Dashboard() {
 
   const handleDuplicate = async (resume) => {
     try {
+      const cleanContent = stripDerivedFullLocation(
+        resume.content && typeof resume.content === "object" ? resume.content : {}
+      );
       const data = await createResume({
         title:            `${resume.title || "Untitled"} (Copy)`,
         full_name:        resume.full_name ?? null,
@@ -441,7 +445,7 @@ export default function Dashboard() {
         section_titles:   resume.section_titles ?? {},
         hide_skill_level: resume.hide_skill_level ?? false,
         profile_photo:    resume.profile_photo ?? null,
-        content:          resume.content ?? {},
+        content:          cleanContent,
       });
       if (data) setResumes(prev => [data, ...prev]);
     } catch (err) {

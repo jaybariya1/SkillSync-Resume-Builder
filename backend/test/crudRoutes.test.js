@@ -3,7 +3,7 @@ import request from "supertest";
 import { loadEnv } from "../src/config/env.js";
 import { createApp } from "../src/app.js";
 import { createSupabaseUserClientFactory, mapSupabaseError } from "../src/lib/supabaseUserClient.js";
-import { skillGapSaveSchema } from "../src/schemas/crudSchemas.js";
+import { MAX_RESUME_CONTENT_BYTES, skillGapSaveSchema } from "../src/schemas/crudSchemas.js";
 
 const TEST_CONFIG = loadEnv({
   NODE_ENV: "test",
@@ -523,6 +523,140 @@ describe("Resume CRUD endpoints (/api/resumes)", () => {
     }
   });
 
+  it("validates structured resumes.content while preserving legacy formats, unknown fields, and nullable/omitted contracts", async () => {
+    const { app } = buildCrudTestApp({
+      initialDb: {
+        resumes: [{ id: UUID_1, user_id: "user-a", title: "Base Resume", content: {} }],
+      },
+    });
+
+    // 1. Valid current-format resume content
+    const currentContent = {
+      phone: "+1-555-0100",
+      location: "London, UK",
+      city: "London",
+      country: "UK",
+      pinCode: "EC1A",
+      linkedin: "https://linkedin.com/in/ada",
+      github: "https://github.com/ada",
+      portfolio: "https://ada.dev",
+      website: "",
+      summary: "<p>Staff backend engineer</p>",
+      fontFamily: "Arial, Helvetica, sans-serif",
+      fontSize: "12",
+      pageMargin: "48px 60px",
+      compactSpacing: false,
+      showPhoto: true,
+      twoColumnSkills: true,
+      experience: [
+        { id: "e1", title: "Staff Engineer", company: "Acme", location: "Remote", startDate: "2022", endDate: "", current: true, description: "<ul><li>Built APIs</li></ul>" },
+      ],
+      education: [
+        { id: "ed1", degree: "B.Sc. CS", school: "MIT", location: "MA", startDate: "2016", graduationDate: "2020", gpa: "3.9", description: "" },
+      ],
+      skills: [{ id: "s1", name: "Node.js", level: 3 }],
+      project: [
+        { id: "p1", title: "SkillSync", url: "https://github.com/x/y", tech: "Express", organization: "", location: "", startDate: "2025", endDate: "", current: false, description: "" },
+      ],
+      certifications: [{ id: "c1", name: "AWS SA", issuer: "AWS", date: "2025", url: "" }],
+      languages: [{ id: "l1", name: "English", proficiency: "Native" }],
+      volunteer: [{ id: "v1", role: "Mentor", organization: "CodeClub", startDate: "2023", endDate: "Present", description: "" }],
+      awards: [{ id: "a1", title: "Top Innovator", issuer: "Acme", date: "2024", description: "" }],
+    };
+
+    const okCurrent = await request(app)
+      .post("/api/resumes")
+      .set("Authorization", "Bearer token-user-a")
+      .send({ title: "Current Format", content: currentContent });
+    expect(okCurrent.status).toBe(201);
+    expect(okCurrent.body.data.content.experience[0].title).toBe("Staff Engineer");
+
+    // 2. Legacy aliases, string skills/languages, extra fields, and unknown passthrough fields preserved intact
+    const legacyContent = {
+      id: "legacy-id-1",
+      title: "Legacy Embedded Title",
+      templateId: "modern",
+      accent: "#f97316",
+      fullLocation: "Berlin, Germany",
+      customLegacyFlag: "preserve-me",
+      experience: [{ jobTitle: "Dev", organization: "OldCorp", currentlyWorking: true, responsibilities: "Shipped v1", extraExpMeta: 42 }],
+      education: [{ qualification: "M.Sc.", institution: "TU Berlin", university: "TU", endDate: "2019" }],
+      skills: ["JavaScript", { skill: "SQL", level: "expert" }],
+      projects: [{ name: "OldApp", link: "https://old.app", github: "https://gh/old", technologies: "JS", techStack: "Node" }],
+      certifications: [{ title: "Cert", organization: "Org", link: "https://cert" }],
+      languages: ["German", { language: "French", level: "Fluent" }],
+      volunteer: [{ title: "Helper", company: "NGO" }],
+      awards: [{ name: "Best Paper", organization: "Conf" }],
+    };
+
+    const okLegacy = await request(app)
+      .post("/api/resumes")
+      .set("Authorization", "Bearer token-user-a")
+      .send({ title: "Legacy Format", content: legacyContent });
+    expect(okLegacy.status).toBe(201);
+    expect(okLegacy.body.data.content.accent).toBe("#f97316");
+    // Derived `fullLocation` is accepted by validation for legacy clients, transferred to `location` when canonical fields are empty, and never newly persisted
+    expect(Object.prototype.hasOwnProperty.call(okLegacy.body.data.content, "fullLocation")).toBe(false);
+    expect(okLegacy.body.data.content.location).toBe("Berlin, Germany");
+    expect(okLegacy.body.data.content.customLegacyFlag).toBe("preserve-me");
+    expect(okLegacy.body.data.content.experience[0].extraExpMeta).toBe(42);
+    // String skills preserved; non-numeric legacy level normalized to safe fallback (2)
+    expect(okLegacy.body.data.content.skills).toEqual(["JavaScript", { skill: "SQL", level: 2 }]);
+    expect(okLegacy.body.data.content.languages).toEqual(["German", { language: "French", level: "Fluent" }]);
+    expect(okLegacy.body.data.content.projects[0].techStack).toBe("Node");
+
+    // 3. Missing optional sections, empty strings, empty arrays, partially completed editor cards, null/omitted content
+    const partialContent = {
+      summary: "",
+      experience: [{ id: "1", title: "", company: "", current: false, description: "" }],
+      education: [],
+      skills: [{ id: "2", name: "", level: 2 }],
+    };
+    expect(
+      (await request(app).post("/api/resumes").set("Authorization", "Bearer token-user-a").send({ title: "Partial", content: partialContent })).status
+    ).toBe(201);
+    expect(
+      (await request(app).post("/api/resumes").set("Authorization", "Bearer token-user-a").send({ title: "Null Content", content: null })).status
+    ).toBe(201);
+    expect(
+      (await request(app).post("/api/resumes").set("Authorization", "Bearer token-user-a").send({ title: "Omitted Content" })).status
+    ).toBe(201);
+    expect(
+      (await request(app).patch(`/api/resumes/${UUID_1}`).set("Authorization", "Bearer token-user-a").send({ content: null })).status
+    ).toBe(200);
+
+    // 4. Invalid known field types, invalid nested array item types, excessively long fields, oversized arrays, >250 KB content
+    const invalidContents = [
+      { experience: "not-an-array" }, // wrong section type
+      { compactSpacing: "yes" }, // wrong boolean type
+      { summary: 12345 }, // wrong scalar type
+      { experience: [123] }, // invalid nested item type
+      { skills: [42] }, // invalid skill item type (neither string nor object)
+      { languages: [true] }, // invalid language item type
+      { experience: [{ title: 999 }] }, // invalid nested field type
+      { summary: "a".repeat(10_001) }, // exceeds summary max length
+      { skills: Array.from({ length: 151 }, (_, i) => `Skill ${i}`) }, // exceeds max 150 skills
+      { experience: Array.from({ length: 51 }, () => ({ title: "Eng" })) }, // exceeds max 50 experience items
+      { extraBlob: "x".repeat(MAX_RESUME_CONTENT_BYTES + 1) }, // exceeds 250 KB content cap
+    ];
+
+    for (const badContent of invalidContents) {
+      const postRes = await request(app)
+        .post("/api/resumes")
+        .set("Authorization", "Bearer token-user-a")
+        .send({ title: "Bad Content", content: badContent });
+      expect(postRes.status, `POST should reject ${JSON.stringify(Object.keys(badContent))}`).toBe(400);
+      expect(postRes.body.error.code).toBe("VALIDATION_ERROR");
+
+      const patchRes = await request(app)
+        .patch(`/api/resumes/${UUID_1}`)
+        .set("Authorization", "Bearer token-user-a")
+        .send({ content: badContent });
+      expect(patchRes.status, `PATCH should reject ${JSON.stringify(Object.keys(badContent))}`).toBe(400);
+      expect(patchRes.body.error.code).toBe("VALIDATION_ERROR");
+    }
+  });
+
   it("enforces middleware ordering: auth before 4 MB resume parser, 4 MB allowed on /api/resumes, 1 MB kept on other routes", async () => {
     // Verify default 4 MB config accepts a 1.5 MB valid PNG base64 profile_photo on /api/resumes (proves 4 MB parser runs before global 1 MB)
     const { app: defaultApp } = buildCrudTestApp();
@@ -783,5 +917,242 @@ describe("Skill Gap CRUD endpoints (/api/skill-gap) & AI rate-limiter separation
     expect(arrayInsertPayload.strengths).toEqual(["Strong JS"]);
     expect(arrayInsertPayload.weaknesses).toEqual(["No Docker"]);
     expect(arrayInsertPayload.resume_tips).toEqual(["Add metrics"]);
+  });
+});
+
+describe("Resume HTML sanitization on POST and PATCH", () => {
+  const maliciousContent = {
+    fullName: "Grace Hopper",
+    summary: '<p>Systems <strong>architect</strong></p><script>alert("xss")</script>',
+    experience: [
+      {
+        title: "Principal Engineer",
+        company: "Navy Labs",
+        description: '<ul onclick="evil()"><li>Built <em>compilers</em></li></ul><iframe src="https://evil.com"></iframe>',
+        responsibilities: '<p><a href="javascript:alert(1)">Click</a> and <u>lead</u></p>',
+        customExpMeta: "keep-exp",
+      },
+    ],
+    education: [
+      {
+        degree: "Ph.D. Mathematics",
+        school: "Yale",
+        description: '<p>Published thesis</p><svg onload="alert(1)"></svg>',
+      },
+    ],
+    project: [
+      {
+        name: "COBOL",
+        description: '<p><a href="https://example.com/cobol" rel="opener">Spec</a></p><style>body{display:none}</style>',
+      },
+    ],
+    projects: [
+      {
+        title: "FLOW-MATIC",
+        description: '<p style="background:url(javascript:alert(1))">Early compiler</p>',
+      },
+    ],
+    volunteer: [
+      {
+        role: "Speaker",
+        description: 'Plain text mentoring<script>bad()</script>',
+      },
+    ],
+    awards: [
+      {
+        title: "Medal of Freedom",
+        description: '<p>Awarded for <b>computing</b></p><object data="x.swf"></object>',
+      },
+    ],
+    customTopMeta: { keep: true },
+  };
+
+  it("POST /api/resumes sanitizes all 8 HTML-bearing fields before persisting while preserving safe formatting and passthrough keys", async () => {
+    const { app } = buildCrudTestApp();
+
+    const res = await request(app)
+      .post("/api/resumes")
+      .set("Authorization", "Bearer token-user-a")
+      .send({
+        title: "Sanitized Resume",
+        content: maliciousContent,
+      });
+
+    expect(res.status).toBe(201);
+    const saved = res.body.data.content;
+
+    expect(saved.fullName).toBe("Grace Hopper");
+    expect(saved.customTopMeta).toEqual({ keep: true });
+    expect(saved.summary).toBe("<p>Systems <strong>architect</strong></p>");
+    expect(saved.experience[0].description).toBe("<ul><li>Built <em>compilers</em></li></ul>");
+    expect(saved.experience[0].responsibilities).toBe("<p><a>Click</a> and <u>lead</u></p>");
+    expect(saved.experience[0].customExpMeta).toBe("keep-exp");
+    expect(saved.education[0].description).toBe("<p>Published thesis</p>");
+    expect(saved.project[0].description).toBe(
+      '<p><a href="https://example.com/cobol" target="_blank" rel="noopener noreferrer">Spec</a></p>'
+    );
+    expect(saved.projects[0].description).toBe("<p>Early compiler</p>");
+    expect(saved.volunteer[0].description).toBe("Plain text mentoring");
+    expect(saved.awards[0].description).toBe("<p>Awarded for <b>computing</b></p>");
+  });
+
+  it("PATCH /api/resumes/:id sanitizes all 8 HTML-bearing fields and preserves null or omitted content", async () => {
+    const { app } = buildCrudTestApp({
+      initialDb: {
+        resumes: [
+          {
+            id: UUID_1,
+            user_id: "user-a",
+            title: "Existing Resume",
+            content: { summary: "Initial" },
+            updated_at: "2026-01-01T00:00:00Z",
+          },
+        ],
+      },
+    });
+
+    const patchRes = await request(app)
+      .patch(`/api/resumes/${UUID_1}`)
+      .set("Authorization", "Bearer token-user-a")
+      .send({ content: maliciousContent });
+
+    expect(patchRes.status).toBe(200);
+    const updated = patchRes.body.data.content;
+    expect(updated.summary).toBe("<p>Systems <strong>architect</strong></p>");
+    expect(updated.experience[0].description).toBe("<ul><li>Built <em>compilers</em></li></ul>");
+    expect(updated.experience[0].responsibilities).toBe("<p><a>Click</a> and <u>lead</u></p>");
+    expect(updated.education[0].description).toBe("<p>Published thesis</p>");
+    expect(updated.project[0].description).toBe(
+      '<p><a href="https://example.com/cobol" target="_blank" rel="noopener noreferrer">Spec</a></p>'
+    );
+    expect(updated.projects[0].description).toBe("<p>Early compiler</p>");
+    expect(updated.volunteer[0].description).toBe("Plain text mentoring");
+    expect(updated.awards[0].description).toBe("<p>Awarded for <b>computing</b></p>");
+    expect(updated.customTopMeta).toEqual({ keep: true });
+
+    // Omitted content should not overwrite existing content
+    const titleOnlyRes = await request(app)
+      .patch(`/api/resumes/${UUID_1}`)
+      .set("Authorization", "Bearer token-user-a")
+      .send({ title: "Renamed Only" });
+    expect(titleOnlyRes.status).toBe(200);
+    expect(titleOnlyRes.body.data.title).toBe("Renamed Only");
+    expect(titleOnlyRes.body.data.content.summary).toBe("<p>Systems <strong>architect</strong></p>");
+
+    // Explicit null content should remain null
+    const nullContentRes = await request(app)
+      .patch(`/api/resumes/${UUID_1}`)
+      .set("Authorization", "Bearer token-user-a")
+      .send({ content: null });
+    expect(nullContentRes.status).toBe(200);
+    expect(nullContentRes.body.data.content).toBeNull();
+  });
+});
+
+describe("Skill-level normalization and fullLocation cleanup on POST, PATCH, and GET", () => {
+  const sampleSkills = [
+    "GraphQL",
+    { id: "s0", name: "HTML", level: 0 },
+    { id: "s1", name: "CSS", level: "1" },
+    { id: "s2", name: "Neg", level: -3 },
+    { id: "s3", name: "Over", level: 8, customTag: "core" },
+    { id: "s4", name: "Dec", level: 2.6 },
+    { id: "s5", name: "Invalid", level: "unknown" },
+    { id: "s6", name: "NoLevel" },
+  ];
+
+  const expectedSkills = [
+    "GraphQL",
+    { id: "s0", name: "HTML", level: 0 },
+    { id: "s1", name: "CSS", level: 1 },
+    { id: "s2", name: "Neg", level: 0 },
+    { id: "s3", name: "Over", level: 3, customTag: "core" },
+    { id: "s4", name: "Dec", level: 3 },
+    { id: "s5", name: "Invalid", level: 2 },
+    { id: "s6", name: "NoLevel" },
+  ];
+
+  it("POST /api/resumes persists normalized skill levels (0-3) and omits derived fullLocation", async () => {
+    const { app } = buildCrudTestApp();
+
+    const res = await request(app)
+      .post("/api/resumes")
+      .set("Authorization", "Bearer token-user-a")
+      .send({
+        title: "Normalized Skills Resume",
+        content: {
+          city: "Seattle",
+          country: "USA",
+          pinCode: "98101",
+          fullLocation: "Seattle, USA 98101",
+          skills: sampleSkills,
+        },
+      });
+
+    expect(res.status).toBe(201);
+    expect(res.body.data.content.skills).toEqual(expectedSkills);
+    expect(Object.prototype.hasOwnProperty.call(res.body.data.content, "fullLocation")).toBe(false);
+    expect(res.body.data.content.city).toBe("Seattle");
+    expect(res.body.data.content.country).toBe("USA");
+    expect(res.body.data.content.pinCode).toBe("98101");
+  });
+
+  it("PATCH /api/resumes/:id persists normalized skill levels (0-3) and omits derived fullLocation", async () => {
+    const { app } = buildCrudTestApp({
+      initialDb: {
+        resumes: [
+          {
+            id: UUID_1,
+            user_id: "user-a",
+            title: "Existing Resume",
+            content: { fullLocation: "Legacy City" },
+            updated_at: "2026-01-01T00:00:00Z",
+          },
+        ],
+      },
+    });
+
+    // Legacy record remains readable on GET before any update
+    const getRes = await request(app)
+      .get(`/api/resumes/${UUID_1}`)
+      .set("Authorization", "Bearer token-user-a");
+    expect(getRes.status).toBe(200);
+    expect(getRes.body.data.content.fullLocation).toBe("Legacy City");
+
+    // PATCH normalizes skills and does not persist fullLocation
+    const patchRes = await request(app)
+      .patch(`/api/resumes/${UUID_1}`)
+      .set("Authorization", "Bearer token-user-a")
+      .send({
+        content: {
+          location: "Denver, CO",
+          fullLocation: "Denver, CO",
+          skills: sampleSkills,
+        },
+      });
+
+    expect(patchRes.status).toBe(200);
+    expect(patchRes.body.data.content.skills).toEqual(expectedSkills);
+    expect(Object.prototype.hasOwnProperty.call(patchRes.body.data.content, "fullLocation")).toBe(false);
+    expect(patchRes.body.data.content.location).toBe("Denver, CO");
+
+    // PATCH with legacy-only fullLocation transfers trimmed value into canonical location and omits fullLocation
+    const legacyPatchRes = await request(app)
+      .patch(`/api/resumes/${UUID_1}`)
+      .set("Authorization", "Bearer token-user-a")
+      .send({
+        content: {
+          fullLocation: "  Zurich, Switzerland  ",
+          location: "",
+          city: "",
+          country: "",
+          pinCode: "",
+          summary: "Preserved summary",
+        },
+      });
+    expect(legacyPatchRes.status).toBe(200);
+    expect(Object.prototype.hasOwnProperty.call(legacyPatchRes.body.data.content, "fullLocation")).toBe(false);
+    expect(legacyPatchRes.body.data.content.location).toBe("Zurich, Switzerland");
+    expect(legacyPatchRes.body.data.content.summary).toBe("Preserved summary");
   });
 });

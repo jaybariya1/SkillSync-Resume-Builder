@@ -1,4 +1,45 @@
-import { normalizeResumeData } from "./resumeSchema";
+import { normalizeResumeData, normalizeSkillLevel } from "./resumeSchema";
+
+function hasNonEmptyString(val) {
+  return typeof val === "string" && val.trim().length > 0;
+}
+
+/**
+ * Strip derived `fullLocation` from outgoing resume content.
+ * If all canonical location source fields (`location`, `city`, `country`, `pinCode`)
+ * are empty and legacy `fullLocation` is non-empty, transfer its trimmed value into
+ * `location` so legacy-only records do not lose location data on save or duplication.
+ */
+export function stripDerivedFullLocation(content) {
+  if (!content || typeof content !== "object" || Array.isArray(content)) {
+    return content;
+  }
+  const { fullLocation, ...rest } = content;
+  const hasCanonicalLocation =
+    hasNonEmptyString(rest.location) ||
+    hasNonEmptyString(rest.city) ||
+    hasNonEmptyString(rest.country) ||
+    hasNonEmptyString(rest.pinCode);
+
+  if (!hasCanonicalLocation && hasNonEmptyString(fullLocation)) {
+    return { ...rest, location: fullLocation.trim() };
+  }
+  return rest;
+}
+
+function normalizeSkillsForPayload(skills) {
+  if (!Array.isArray(skills)) return skills;
+  return skills.map((item) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      return item;
+    }
+    if (item.level === undefined || item.level === null) {
+      return item;
+    }
+    const normalizedLevel = normalizeSkillLevel(item.level);
+    return normalizedLevel === item.level ? item : { ...item, level: normalizedLevel };
+  });
+}
 
 /**
  * Pure mappers between flat client resume state and the Supabase `resumes` table schema.
@@ -19,8 +60,13 @@ export function buildPayload(data, userId) {
     hideSkillLevel,
     profilePhoto,
     // Everything else → content blob
-    ...sectionData
+    ...rawSectionData
   } = data;
+
+  const cleanedLocationData = stripDerivedFullLocation(rawSectionData);
+  const sectionData = Array.isArray(cleanedLocationData.skills)
+    ? { ...cleanedLocationData, skills: normalizeSkillsForPayload(cleanedLocationData.skills) }
+    : cleanedLocationData;
 
   const payload = {
     title:            title || "Untitled Resume",

@@ -2,8 +2,14 @@ import React from "react";
 import { describe, it, expect, afterEach } from "vitest";
 import { render, cleanup } from "@testing-library/react";
 import { Packer } from "docx";
-import { normalizeResumeData, getSectionTitle } from "../lib/resumeSchema";
-import { rowToResumeData } from "../lib/resumePayload";
+import {
+  normalizeResumeData,
+  formatFullLocation,
+  getSectionTitle,
+  normalizeSkillLevel,
+  normalizeSkill,
+} from "../lib/resumeSchema";
+import { rowToResumeData, buildPayload } from "../lib/resumePayload";
 import { TEMPLATES } from "../components/resume/templates";
 import { buildTxtContent, buildDocxDocument } from "../hooks/useExport";
 
@@ -271,5 +277,152 @@ describe("Task 1.1 audit regressions: legacy ResumeStartModal projects & section
     expect(getSectionTitle(normalized.sectionTitles, "summary", "Summary")).toBe("Executive Profile");
     expect(getSectionTitle(normalized.sectionTitles, "languages", "Languages")).toBe("Languages");
     expect(getSectionTitle({ languages: "Spoken Languages" }, "languages", "Languages")).toBe("Spoken Languages");
+  });
+
+  it("normalizes skill levels to integers 0-3 and renders all templates safely on invalid or missing levels", () => {
+    expect(normalizeSkillLevel(0)).toBe(0);
+    expect(normalizeSkillLevel(1)).toBe(1);
+    expect(normalizeSkillLevel(2)).toBe(2);
+    expect(normalizeSkillLevel(3)).toBe(3);
+    expect(normalizeSkillLevel("0")).toBe(0);
+    expect(normalizeSkillLevel("2")).toBe(2);
+    expect(normalizeSkillLevel(" 3 ")).toBe(3);
+    expect(normalizeSkillLevel(-2)).toBe(0);
+    expect(normalizeSkillLevel("-5")).toBe(0);
+    expect(normalizeSkillLevel(5)).toBe(3);
+    expect(normalizeSkillLevel("10")).toBe(3);
+    expect(normalizeSkillLevel(1.4)).toBe(1);
+    expect(normalizeSkillLevel(1.6)).toBe(2);
+    expect(Object.is(normalizeSkillLevel(-0.2), 0)).toBe(true);
+    expect(normalizeSkillLevel("invalid")).toBe(2);
+    expect(normalizeSkillLevel("")).toBe(2);
+    expect(normalizeSkillLevel(null)).toBe(2);
+    expect(normalizeSkillLevel(undefined)).toBe(2);
+
+    expect(normalizeSkill("React", 0)).toEqual({ id: "skill-0", name: "React", level: 2 });
+    expect(normalizeSkill({ id: "s1", name: "Node", level: 9, extra: true }, 1)).toEqual({
+      id: "s1",
+      name: "Node",
+      level: 3,
+      extra: true,
+    });
+
+    const dataWithEdgeSkills = normalizeResumeData({
+      firstName: "Ada",
+      lastName: "Lovelace",
+      hideSkillLevel: false,
+      skills: [
+        "PlainStringSkill",
+        { id: "a", name: "NegSkill", level: -4 },
+        { id: "b", name: "HighSkill", level: 99 },
+        { id: "c", name: "DecSkill", level: 1.6 },
+        { id: "d", name: "InvalidSkill", level: "bad" },
+        { id: "e", name: "MissingLevelSkill" },
+      ],
+    });
+
+    expect(dataWithEdgeSkills.skills.map((s) => s.level)).toEqual([2, 0, 3, 2, 2, 2]);
+
+    for (const template of Object.values(TEMPLATES)) {
+      const Component = template.component;
+      const { container } = render(<Component data={dataWithEdgeSkills} />);
+      const text = container.textContent || "";
+      expect(text).toContain("PlainStringSkill");
+      expect(text).toContain("NegSkill");
+      expect(text).toContain("HighSkill");
+      expect(text).toContain("InvalidSkill");
+      expect(text).toContain("MissingLevelSkill");
+      expect(text).not.toContain("undefined");
+      cleanup();
+    }
+  });
+
+  it("omits derived fullLocation from buildPayload while keeping legacy fullLocation records readable in templates and exports", async () => {
+    // 1. Raw payload with string-based skills, out-of-range levels, omitted level, and derived fullLocation
+    const rawPayload = buildPayload({
+      title: "Cloud Engineer",
+      firstName: "Grace",
+      lastName: "Hopper",
+      city: "Seattle",
+      country: "USA",
+      pinCode: "98101",
+      fullLocation: "Seattle, USA 98101",
+      skills: [
+        "Go",
+        { id: "s1", name: "Kubernetes", level: "3" },
+        { id: "s2", name: "Docker", level: 10 },
+        { id: "s3", name: "Linux" },
+      ],
+    });
+    expect(Object.prototype.hasOwnProperty.call(rawPayload.content, "fullLocation")).toBe(false);
+    expect(rawPayload.content.city).toBe("Seattle");
+    expect(rawPayload.content.country).toBe("USA");
+    expect(rawPayload.content.pinCode).toBe("98101");
+    expect(rawPayload.content.skills).toEqual([
+      "Go",
+      { id: "s1", name: "Kubernetes", level: 3 },
+      { id: "s2", name: "Docker", level: 3 },
+      { id: "s3", name: "Linux" },
+    ]);
+
+    // 2. Normalized client state computes fullLocation in-memory but buildPayload strips it
+    const clientState = normalizeResumeData({
+      title: "Cloud Engineer",
+      firstName: "Grace",
+      lastName: "Hopper",
+      city: "Seattle",
+      country: "USA",
+      pinCode: "98101",
+    });
+    expect(clientState.fullLocation).toBe("Seattle, USA 98101");
+    expect(Object.prototype.hasOwnProperty.call(buildPayload(clientState).content, "fullLocation")).toBe(false);
+
+    // 3. Existing legacy database record that ONLY stored `fullLocation` remains readable
+    //    and saving it via buildPayload transfers legacy-only fullLocation into canonical `location`
+    const legacyOnlyRow = {
+      id: "legacy-loc-1",
+      title: "Legacy Location Resume",
+      full_name: "Alan Turing",
+      email: "alan@example.com",
+      content: {
+        fullLocation: "  Manchester, UK  ",
+        summary: "Cryptography researcher",
+      },
+    };
+    const loadedLegacy = rowToResumeData(legacyOnlyRow);
+    expect(loadedLegacy.fullLocation).toBe("Manchester, UK");
+    expect(formatFullLocation({ fullLocation: "Manchester, UK" })).toBe("Manchester, UK");
+
+    const savedLegacyPayload = buildPayload(loadedLegacy);
+    expect(Object.prototype.hasOwnProperty.call(savedLegacyPayload.content, "fullLocation")).toBe(false);
+    expect(savedLegacyPayload.content.location).toBe("Manchester, UK");
+    expect(savedLegacyPayload.content.summary).toBe("Cryptography researcher");
+
+    // 4. Existing canonical location fields take precedence over legacy fullLocation
+    const canonicalPrecedencePayload = buildPayload({
+      title: "Canonical Precedence",
+      city: "Austin",
+      country: "USA",
+      location: "",
+      fullLocation: "Old Legacy Place",
+      summary: "Untouched summary",
+    });
+    expect(Object.prototype.hasOwnProperty.call(canonicalPrecedencePayload.content, "fullLocation")).toBe(false);
+    expect(canonicalPrecedencePayload.content.city).toBe("Austin");
+    expect(canonicalPrecedencePayload.content.country).toBe("USA");
+    expect(canonicalPrecedencePayload.content.location).toBe("");
+    expect(canonicalPrecedencePayload.content.summary).toBe("Untouched summary");
+
+    // Template & TXT/DOCX exports render location cleanly
+    const FirstTemplate = Object.values(TEMPLATES)[0].component;
+    const { container } = render(<FirstTemplate data={loadedLegacy} />);
+    expect(container.textContent).toContain("Manchester, UK");
+    cleanup();
+
+    const txt = buildTxtContent(loadedLegacy);
+    expect(txt).toContain("Manchester, UK");
+    const doc = await buildDocxDocument(loadedLegacy);
+    const buf = await Packer.toBuffer(doc);
+    expect(buf.byteLength).toBeGreaterThan(1000);
   });
 });
