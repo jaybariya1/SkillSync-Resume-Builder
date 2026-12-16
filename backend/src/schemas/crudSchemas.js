@@ -1,5 +1,10 @@
 import { z } from "zod";
 import { HttpError } from "../middleware/errorHandler.js";
+import {
+  detectImageSignature,
+  isSupabaseSignedUrl,
+  parseStoragePhotoRef,
+} from "../services/photoStorage.js";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -205,36 +210,28 @@ export const resumeContentSchema = z
 const IMAGE_DATA_URL_REGEX =
   /^data:image\/(png|jpeg|jpg|webp);base64,(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=|[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{4})$/i;
 
-const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-
 function hasMatchingImageSignature(subtype, base64Header) {
   const bytes = Buffer.from(base64Header, "base64");
-  if (subtype === "png") {
-    return bytes.length >= 8 && PNG_SIGNATURE.every((b, i) => bytes[i] === b);
-  }
-  if (subtype === "jpeg" || subtype === "jpg") {
-    return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
-  }
-  if (subtype === "webp") {
-    return (
-      bytes.length >= 12 &&
-      bytes[0] === 0x52 && // R
-      bytes[1] === 0x49 && // I
-      bytes[2] === 0x46 && // F
-      bytes[3] === 0x46 && // F
-      bytes[8] === 0x57 && // W
-      bytes[9] === 0x45 && // E
-      bytes[10] === 0x42 && // B
-      bytes[11] === 0x50 // P
-    );
-  }
-  return false;
+  const detected = detectImageSignature(bytes);
+  if (!detected) return false;
+  const expected = subtype === "jpg" ? "jpeg" : subtype;
+  return detected.subtype === expected;
 }
 
 export function isValidProfilePhoto(value) {
   if (typeof value !== "string") return false;
   if (value === "") return true;
   if (value.length > PROFILE_PHOTO_MAX_CHARS) return false;
+
+  // Canonical private Storage reference: storage:resume-photos/{user_id}/{uuid}.{ext}
+  if (parseStoragePhotoRef(value)) {
+    return true;
+  }
+
+  // Never allow temporary Supabase Storage signed URLs to be persisted as profile_photo
+  if (isSupabaseSignedUrl(value)) {
+    return false;
+  }
 
   const dataMatch = value.match(IMAGE_DATA_URL_REGEX);
   if (dataMatch) {
@@ -262,10 +259,17 @@ const profilePhotoSchema = z
   .string()
   .max(PROFILE_PHOTO_MAX_CHARS)
   .refine(isValidProfilePhoto, {
-    message: "profile_photo must be a valid PNG, JPEG, or WebP Base64 data URL or an HTTPS URL",
+    message:
+      "profile_photo must be a valid storage reference, PNG/JPEG/WebP Base64 data URL, or external HTTPS URL",
   })
   .nullable()
   .optional();
+
+export const signedUrlRequestSchema = z
+  .object({
+    profile_photo: z.string().trim().min(1, "profile_photo is required").max(256),
+  })
+  .strict();
 
 const resumeSharedFields = {
   full_name: nullableTrimmed(200),
