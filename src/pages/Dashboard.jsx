@@ -12,6 +12,7 @@ import {
 import { loadSkillGapAnalyses } from "../services/skillGapAnalyzer";
 import { createResume, deleteResume, listResumes } from "../services/resumeApi";
 import { stripDerivedFullLocation } from "../lib/resumePayload";
+import { isStoragePhotoRef } from "../lib/resumeSchema";
 import { filterAndSortResumes, RESUME_FILTER_OPTIONS } from "../lib/dashboardUtils";
 import { template } from "lodash";
 
@@ -114,6 +115,13 @@ function ResumeCard({ resume, onEdit, onDelete, onDuplicate }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const confirmRef = React.useRef(null);
   // Build a preview-compatible data object from top-level columns + content blob
+  const storedPhoto = typeof resume.profile_photo === "string" ? resume.profile_photo : "";
+  const displayPhoto =
+    typeof resume.profile_photo_url === "string" && resume.profile_photo_url
+      ? resume.profile_photo_url
+      : isStoragePhotoRef(storedPhoto)
+        ? ""
+        : storedPhoto;
   const previewData = {
     ...(resume.content || {}),
     firstName: (resume.full_name || "").split(" ")[0] || "",
@@ -122,7 +130,8 @@ function ResumeCard({ resume, onEdit, onDelete, onDuplicate }) {
     email:     resume.email || "",
     templateId: resume.template_id || "",
     accentColor: resume.accent_color || null,
-    profilePhoto: resume.profile_photo || "",
+    profilePhoto: displayPhoto,
+    profilePhotoRef: storedPhoto,
   };
 
   React.useEffect(() => {

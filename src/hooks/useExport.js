@@ -30,7 +30,55 @@ export function htmlToText(html = "") {
 }
 
 // ─── PDF ─────────────────────────────────────────────────────────────────────
-export function exportPDF(_resumeTitle, { fallbackTimeoutMs = 60000 } = {}) {
+export function waitForPreviewImages(rootElement, timeoutMs = 3000) {
+  if (!rootElement || typeof rootElement.querySelectorAll !== "function") {
+    return Promise.resolve();
+  }
+
+  const pendingImages = Array.from(rootElement.querySelectorAll("img")).filter(
+    (img) => Boolean(img.getAttribute("src")) && !img.complete
+  );
+
+  if (pendingImages.length === 0) {
+    return Promise.resolve();
+  }
+
+  return new Promise((resolve) => {
+    let remaining = pendingImages.length;
+    let settled = false;
+    let timer = null;
+    const cleanups = [];
+
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      for (const off of cleanups) off();
+      resolve();
+    };
+
+    const onOneDone = () => {
+      remaining -= 1;
+      if (remaining <= 0) finish();
+    };
+
+    for (const img of pendingImages) {
+      img.addEventListener("load", onOneDone, { once: true });
+      img.addEventListener("error", onOneDone, { once: true });
+      cleanups.push(() => {
+        img.removeEventListener("load", onOneDone);
+        img.removeEventListener("error", onOneDone);
+      });
+    }
+
+    timer = setTimeout(finish, timeoutMs);
+  });
+}
+
+export function exportPDF(_resumeTitle, { fallbackTimeoutMs = 60000, imageLoadTimeoutMs = 3000 } = {}) {
   return new Promise((resolve) => {
     const element = document.getElementById("resume-preview");
     if (!element) { resolve(); return; }
@@ -83,12 +131,25 @@ export function exportPDF(_resumeTitle, { fallbackTimeoutMs = 60000 } = {}) {
       resolve();
     };
 
-    window.addEventListener("afterprint", cleanup, { once: true });
-    fallbackTimer = setTimeout(cleanup, fallbackTimeoutMs);
-    try {
-      window.print();
-    } catch {
-      cleanup();
+    const startPrint = () => {
+      if (cleanedUp) return;
+      window.addEventListener("afterprint", cleanup, { once: true });
+      fallbackTimer = setTimeout(cleanup, fallbackTimeoutMs);
+      try {
+        window.print();
+      } catch {
+        cleanup();
+      }
+    };
+
+    const hasPendingImages = Array.from(element.querySelectorAll("img")).some(
+      (img) => Boolean(img.getAttribute("src")) && !img.complete
+    );
+
+    if (hasPendingImages) {
+      waitForPreviewImages(element, imageLoadTimeoutMs).then(startPrint);
+    } else {
+      startPrint();
     }
   });
 }

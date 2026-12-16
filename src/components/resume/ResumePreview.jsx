@@ -1,7 +1,7 @@
 import React, { useContext } from "react";
 import { TEMPLATES } from './templates';
 import { ResumeInfoContext } from "../../context/ResumeInfoContext";
-import { normalizeResumeData } from "../../lib/resumeSchema";
+import { normalizeResumeData, isStoragePhotoRef } from "../../lib/resumeSchema";
 
 /**
  * ResumePreview
@@ -30,6 +30,22 @@ const ResumePreview = ({ selectedId, accentColor, data, scale, isExportTarget = 
     : undefined;
 
   const SelectedTemplate = templateMeta?.component;
+
+  // Capture <img> load errors from any photo-supporting template in editor mode
+  // and trigger a single controlled signed-URL refresh for Storage-backed photos.
+  const handleErrorCapture = (e) => {
+    if (data || !ctx?.refreshPhotoUrl) return;
+    if (e.target?.tagName === "IMG" && isStoragePhotoRef(resolvedData.profilePhotoRef)) {
+      ctx.refreshPhotoUrl(resolvedData.profilePhotoRef);
+    }
+  };
+
+  const handleLoadCapture = (e) => {
+    if (data || !ctx?.markPhotoLoaded) return;
+    if (e.target?.tagName === "IMG" && isStoragePhotoRef(resolvedData.profilePhotoRef)) {
+      ctx.markPhotoLoaded(resolvedData.profilePhotoRef);
+    }
+  };
 
   if (!SelectedTemplate) {
     return (
@@ -79,11 +95,13 @@ const ResumePreview = ({ selectedId, accentColor, data, scale, isExportTarget = 
 
   // Normal (full-size) mode — used inside the editor
   return (
-    <SelectedTemplate
-      data={resolvedData}
-      accentColor={resolvedAccent}
-      previewId={isExportTarget ? "resume-preview" : undefined}
-    />
+    <div onLoadCapture={handleLoadCapture} onErrorCapture={handleErrorCapture}>
+      <SelectedTemplate
+        data={resolvedData}
+        accentColor={resolvedAccent}
+        previewId={isExportTarget ? "resume-preview" : undefined}
+      />
+    </div>
   );
 };
 

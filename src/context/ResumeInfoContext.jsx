@@ -1,6 +1,12 @@
-import React, { createContext, useState } from "react";
+import React, { createContext, useCallback, useRef, useState } from "react";
 import { buildPayload, rowToResumeData } from "../lib/resumePayload";
-import { createResume, getResumeById, updateResume } from "../services/resumeApi";
+import { isStoragePhotoRef } from "../lib/resumeSchema";
+import {
+  createResume,
+  getResumeById,
+  refreshProfilePhotoUrl,
+  updateResume,
+} from "../services/resumeApi";
 
 export const ResumeInfoContext = createContext();
 
@@ -46,9 +52,67 @@ export const ResumeInfoProvider = ({ children }) => {
   const [isGenerating, setIsGenerating] = useState(false);
   const [loading, setLoading] = useState(false);
 
+  // Track Storage photo refs that have already attempted a signed-URL refresh in this cycle
+  const refreshedPhotoRefsRef = useRef(new Set());
+  const inFlightRefreshRef = useRef(new Map());
+
   const clearDraft = () => {
+    refreshedPhotoRefsRef.current.clear();
+    inFlightRefreshRef.current.clear();
     setResumeData((prev) => ({ ...prev, id: null }));
   };
+
+  /**
+   * Controlled, single-retry signed-URL refresh for Storage-backed profile photos.
+   * - Only runs for `storage:resume-photos/...` refs (never legacy Base64/HTTPS).
+   * - Attempts at most once per ref per failure cycle and deduplicates concurrent calls.
+   * - Guards against overwriting a newer selection or explicit removal.
+   * - On failure, clears display `profilePhoto` while preserving `profilePhotoRef`.
+   */
+  const refreshPhotoUrl = useCallback(async (photoRef) => {
+    if (!isStoragePhotoRef(photoRef)) return null;
+    if (inFlightRefreshRef.current.has(photoRef)) {
+      return inFlightRefreshRef.current.get(photoRef);
+    }
+    if (refreshedPhotoRefsRef.current.has(photoRef)) {
+      return null;
+    }
+
+    refreshedPhotoRefsRef.current.add(photoRef);
+
+    const promise = (async () => {
+      try {
+        const res = await refreshProfilePhotoUrl(photoRef);
+        const nextUrl = typeof res?.profile_photo_url === "string" ? res.profile_photo_url : "";
+        setResumeData((prev) => {
+          if (prev.profilePhotoRef !== photoRef) return prev;
+          return { ...prev, profilePhoto: nextUrl };
+        });
+        return nextUrl || null;
+      } catch {
+        setResumeData((prev) => {
+          if (prev.profilePhotoRef !== photoRef) return prev;
+          return { ...prev, profilePhoto: "" };
+        });
+        return null;
+      } finally {
+        inFlightRefreshRef.current.delete(photoRef);
+      }
+    })();
+
+    inFlightRefreshRef.current.set(photoRef, promise);
+    return promise;
+  }, []);
+
+  /**
+   * Reset the per-cycle retry guard once a Storage-backed photo loads successfully,
+   * so a later expiration in the same editor session can trigger a fresh signed URL.
+   */
+  const markPhotoLoaded = useCallback((photoRef) => {
+    if (isStoragePhotoRef(photoRef)) {
+      refreshedPhotoRefsRef.current.delete(photoRef);
+    }
+  }, []);
 
   // ── saveResume (via Express API; user_id derived server-side from JWT) ───
   const saveResume = async (mode, resumeId, currentData) => {
@@ -77,6 +141,8 @@ export const ResumeInfoProvider = ({ children }) => {
       }
 
       const normalized = rowToResumeData(data);
+      refreshedPhotoRefsRef.current.clear();
+      inFlightRefreshRef.current.clear();
       setResumeData(normalized);
       setLoading(false);
       return normalized;
@@ -95,6 +161,7 @@ export const ResumeInfoProvider = ({ children }) => {
         isGenerating, setIsGenerating,
         saveResume, loading,
         loadResumeById, clearDraft,
+        refreshPhotoUrl, markPhotoLoaded,
       }}
     >
       {children}

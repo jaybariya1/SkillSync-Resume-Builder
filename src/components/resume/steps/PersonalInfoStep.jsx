@@ -1,6 +1,8 @@
-import React, { useContext, useRef, useState } from "react";
+import React, { useContext, useEffect, useRef, useState } from "react";
 import { ResumeInfoContext } from "../../../context/ResumeInfoContext";
 import { TEMPLATES } from "../templates";
+import { uploadProfilePhoto } from "../../../services/resumeApi";
+import { isStoragePhotoRef } from "../../../lib/resumeSchema";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
 import { Label } from "../../ui/label";
@@ -19,12 +21,25 @@ import {
   Upload,
 } from "lucide-react";
 
+const ALLOWED_PHOTO_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
+
 const PersonalInfoStep = () => {
-  const { resumeData, setResumeData, inputFields, setInputFields } =
+  const { resumeData, setResumeData, inputFields, setInputFields, refreshPhotoUrl, markPhotoLoaded } =
     useContext(ResumeInfoContext);
 
   const fileInputRef = useRef(null);
+  const uploadSeqRef = useRef(0);
+  const isMountedRef = useRef(true);
   const [photoError, setPhotoError] = useState("");
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   // ─── Derive whether the selected template supports photos ──────────────────
   const templateId = resumeData.templateId || "modern";
@@ -45,36 +60,79 @@ const PersonalInfoStep = () => {
     }
   };
 
-  // ─── Photo upload ──────────────────────────────────────────────────────────
-  const handlePhotoChange = (e) => {
+  // ─── Photo upload (multipart to Express -> private Supabase Storage) ──────
+  const handlePhotoChange = async (e) => {
     setPhotoError("");
     const file = e.target.files?.[0];
-    if (!file) return;
+    // Reset input immediately so selecting the same file again fires onChange
+    e.target.value = "";
+    if (!file || uploadingPhoto) return;
 
-    // Validate type
-    if (!file.type.startsWith("image/")) {
-      setPhotoError("Please select an image file (JPG, PNG, WebP).");
+    // Validate exact supported MIME types
+    const mimeType = (file.type || "").toLowerCase();
+    if (!ALLOWED_PHOTO_TYPES.has(mimeType)) {
+      setPhotoError("Please select a PNG, JPEG, or WebP image.");
       return;
     }
-    // Validate size — 2 MB limit to keep base64 reasonable
-    if (file.size > 2 * 1024 * 1024) {
+    // Validate size — 2 MB limit matching backend and Storage bucket
+    if (file.size > MAX_PHOTO_BYTES) {
       setPhotoError("Photo must be smaller than 2 MB.");
       return;
     }
 
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      setResumeData((prev) => ({ ...prev, profilePhoto: ev.target.result, showPhoto: true }));
-    };
-    reader.readAsDataURL(file);
+    const seq = ++uploadSeqRef.current;
+    setUploadingPhoto(true);
+    try {
+      const res = await uploadProfilePhoto(file);
+      if (!isMountedRef.current || seq !== uploadSeqRef.current) return;
 
-    // Reset input so selecting the same file again fires onChange
-    e.target.value = "";
+      const persistentRef = typeof res?.profile_photo === "string" ? res.profile_photo : "";
+      if (!persistentRef) {
+        setPhotoError("Upload succeeded but did not return a valid photo reference.");
+        return;
+      }
+
+      const displayUrl = typeof res?.profile_photo_url === "string" ? res.profile_photo_url : "";
+      setResumeData((prev) => ({
+        ...prev,
+        profilePhotoRef: persistentRef,
+        profilePhoto: displayUrl,
+        showPhoto: true,
+      }));
+    } catch (err) {
+      if (!isMountedRef.current || seq !== uploadSeqRef.current) return;
+      setPhotoError(err?.message || "Failed to upload photo. Please try again.");
+    } finally {
+      if (isMountedRef.current && seq === uploadSeqRef.current) {
+        setUploadingPhoto(false);
+      }
+    }
   };
 
   const handleRemovePhoto = () => {
-    setResumeData((prev) => ({ ...prev, profilePhoto: "" }));
+    // Invalidate any in-flight upload so an older response cannot overwrite removal
+    uploadSeqRef.current += 1;
+    setUploadingPhoto(false);
     setPhotoError("");
+    setResumeData((prev) => ({
+      ...prev,
+      profilePhoto: "",
+      profilePhotoRef: "",
+    }));
+  };
+
+  const handlePhotoImgError = () => {
+    const ref = resumeData.profilePhotoRef;
+    if (isStoragePhotoRef(ref) && typeof refreshPhotoUrl === "function") {
+      refreshPhotoUrl(ref);
+    }
+  };
+
+  const handlePhotoImgLoad = () => {
+    const ref = resumeData.profilePhotoRef;
+    if (isStoragePhotoRef(ref) && typeof markPhotoLoaded === "function") {
+      markPhotoLoaded(ref);
+    }
   };
 
   // ─── Render ────────────────────────────────────────────────────────────────
@@ -90,15 +148,19 @@ const PersonalInfoStep = () => {
           <div className="flex items-center gap-5">
             {/* Preview / placeholder circle */}
             <div
-              className="relative flex-shrink-0 w-20 h-20 rounded-full border-2 border-dashed border-gray-300 overflow-hidden bg-gray-50 flex items-center justify-center cursor-pointer hover:border-orange-400 transition-colors"
-              onClick={() => fileInputRef.current?.click()}
-              title="Click to upload photo"
+              className={`relative flex-shrink-0 w-20 h-20 rounded-full border-2 border-dashed border-gray-300 overflow-hidden bg-gray-50 flex items-center justify-center transition-colors ${
+                uploadingPhoto ? "opacity-60 cursor-wait" : "cursor-pointer hover:border-orange-400"
+              }`}
+              onClick={() => !uploadingPhoto && fileInputRef.current?.click()}
+              title={uploadingPhoto ? "Uploading photo..." : "Click to upload photo"}
             >
               {resumeData.profilePhoto ? (
                 <img
                   src={resumeData.profilePhoto}
                   alt="Profile preview"
                   className="w-full h-full object-cover"
+                  onLoad={handlePhotoImgLoad}
+                  onError={handlePhotoImgError}
                 />
               ) : (
                 <User className="w-8 h-8 text-gray-300" />
@@ -114,14 +176,19 @@ const PersonalInfoStep = () => {
               <Button
                 variant="outline"
                 size="sm"
+                disabled={uploadingPhoto}
                 className="flex items-center gap-2 text-sm"
                 onClick={() => fileInputRef.current?.click()}
               >
                 <Upload className="w-4 h-4" />
-                {resumeData.profilePhoto ? "Change Photo" : "Upload Photo"}
+                {uploadingPhoto
+                  ? "Uploading…"
+                  : resumeData.profilePhoto || resumeData.profilePhotoRef
+                    ? "Change Photo"
+                    : "Upload Photo"}
               </Button>
 
-              {resumeData.profilePhoto && (
+              {(resumeData.profilePhoto || resumeData.profilePhotoRef) && (
                 <Button
                   variant="ghost"
                   size="sm"
@@ -143,7 +210,8 @@ const PersonalInfoStep = () => {
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*"
+              accept="image/png,image/jpeg,image/webp"
+              disabled={uploadingPhoto}
               className="hidden"
               onChange={handlePhotoChange}
             />

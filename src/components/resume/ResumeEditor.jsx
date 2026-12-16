@@ -10,6 +10,7 @@ const RESUME_WIDTH = 794;
 const RESUME_HEIGHT = 1123;
 import { useNavigate, useParams } from "react-router-dom";
 import { ResumeInfoContext } from "../../context/ResumeInfoContext";
+import { isStoragePhotoRef } from "../../lib/resumeSchema";
 import { useAuth } from "../../context/AuthContext";
 import { TEMPLATES } from "./templates";
 import ResumePreview from "./ResumePreview";
@@ -101,6 +102,17 @@ const STEP_DEFS = [
 ];
 
 const DEFAULT_MIDDLE_ORDER = [1, 2, 3, 4, 5]; // ids of draggable steps
+
+/**
+ * Strip display-only signed URL (`profilePhoto`) when comparing Storage-backed
+ * resume snapshots so a signed-URL refresh does not trigger redundant autosave writes.
+ */
+function toComparableResume(data) {
+  if (!data || typeof data !== "object") return data;
+  if (!isStoragePhotoRef(data.profilePhotoRef)) return data;
+  const { profilePhoto: _displayUrl, ...rest } = data;
+  return rest;
+}
 
 // ─── Section title inline editor ─────────────────────────────────────────────
 function SectionTitleEditor({
@@ -547,7 +559,7 @@ export default function ResumeEditor({ mode }) {
       ? { ...currentData, id: existingId }
       : currentData;
 
-    if (isEqual(dataWithId, lastSavedVersion.current)) {
+    if (isEqual(toComparableResume(dataWithId), toComparableResume(lastSavedVersion.current))) {
       if (!isUnmountedRef.current) setSaveStatus("Saved");
       return;
     }
@@ -622,7 +634,7 @@ export default function ResumeEditor({ mode }) {
         isInitialMount.current = false;
         return;
       }
-      if (!isEqual(resumeData, lastSavedVersion.current)) {
+      if (!isEqual(toComparableResume(resumeData), toComparableResume(lastSavedVersion.current))) {
         setSaveStatus("Typing...");
         debouncedSave(resumeData);
       }
@@ -637,7 +649,7 @@ export default function ResumeEditor({ mode }) {
         isSaving.current ||
         (current &&
           lastSavedVersion.current &&
-          !isEqual(current, lastSavedVersion.current));
+          !isEqual(toComparableResume(current), toComparableResume(lastSavedVersion.current)));
       if (hasUnsaved) {
         e.preventDefault();
         e.returnValue = "";
