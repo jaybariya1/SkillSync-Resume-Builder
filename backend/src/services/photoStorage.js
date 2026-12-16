@@ -7,6 +7,17 @@ export const MAX_PHOTO_BYTES = 2 * 1024 * 1024; // 2 MB
 export const SIGNED_URL_EXPIRES_IN = 3600; // 1 hour
 export const SIGNED_URL_BATCH_SIZE = 50;
 
+/**
+ * Templates that render profile photos (kept aligned with `src/components/resume/templates/index.js`).
+ * Used on list endpoints to avoid unnecessary Storage signing and duplicate Base64 fields
+ * for templates that do not display photos.
+ */
+export const PHOTO_SUPPORTED_TEMPLATES = new Set(["sidebar", "elegant", "helsinki"]);
+
+export function templateSupportsPhoto(templateId) {
+  return typeof templateId === "string" && PHOTO_SUPPORTED_TEMPLATES.has(templateId.trim().toLowerCase());
+}
+
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 const STORAGE_REF_REGEX =
@@ -336,7 +347,7 @@ export async function resolveProfilePhotoUrlsBatch(
   supabase,
   rows,
   userId,
-  { batchSize = SIGNED_URL_BATCH_SIZE } = {}
+  { batchSize = SIGNED_URL_BATCH_SIZE, onlyPhotoSupportedTemplates = false } = {}
 ) {
   if (!Array.isArray(rows) || rows.length === 0) {
     return [];
@@ -345,6 +356,9 @@ export async function resolveProfilePhotoUrlsBatch(
   const normalizedUserId = String(userId || "").toLowerCase();
   const uniquePathsSet = new Set();
   const rowPaths = rows.map((row) => {
+    if (onlyPhotoSupportedTemplates && !templateSupportsPhoto(row?.template_id)) {
+      return null;
+    }
     const raw = row?.profile_photo;
     if (!isStoragePhotoRef(raw)) return null;
     const parsed = parseStoragePhotoRef(raw);
@@ -378,6 +392,12 @@ export async function resolveProfilePhotoUrlsBatch(
   }
 
   return rows.map((row, idx) => {
+    if (onlyPhotoSupportedTemplates && !templateSupportsPhoto(row?.template_id)) {
+      return {
+        ...row,
+        profile_photo_url: null,
+      };
+    }
     const raw = row?.profile_photo;
     let resolvedUrl = null;
     if (typeof raw === "string" && raw.length > 0) {

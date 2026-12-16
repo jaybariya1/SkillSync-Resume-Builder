@@ -271,6 +271,38 @@ export const signedUrlRequestSchema = z
   })
   .strict();
 
+export const DEFAULT_RESUME_PAGE_LIMIT = 12;
+export const MAX_RESUME_PAGE_LIMIT = 50;
+
+const queryInt = (min, max) =>
+  z.preprocess(
+    (v) => (typeof v === "string" && /^\d+$/.test(v.trim()) ? Number(v.trim()) : v),
+    z.number().int().min(min).max(max)
+  );
+
+export const resumeListQuerySchema = z
+  .object({
+    limit: queryInt(1, MAX_RESUME_PAGE_LIMIT).optional(),
+    offset: queryInt(0, 100_000).optional(),
+    sort: z.enum(["updated_desc", "created_desc", "template_asc"]).optional(),
+    search: z.string().trim().max(100).optional(),
+    view: z.enum(["full", "summary"]).optional(),
+  })
+  .strict();
+
+export function parseResumeListQuery(rawQuery = {}) {
+  const result = resumeListQuerySchema.safeParse(rawQuery ?? {});
+  if (!result.success) {
+    const err = new HttpError(400, "Invalid resume list query parameters", "VALIDATION_ERROR");
+    err.details = result.error.issues.map((issue) => ({
+      path: issue.path.join("."),
+      message: issue.message,
+    }));
+    throw err;
+  }
+  return result.data;
+}
+
 const resumeSharedFields = {
   full_name: nullableTrimmed(200),
   role: nullableTrimmed(150),

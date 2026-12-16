@@ -5,7 +5,9 @@ import { validateBody } from "../middleware/validate.js";
 import { HttpError } from "../middleware/errorHandler.js";
 import { mapSupabaseError } from "../lib/supabaseUserClient.js";
 import {
+  DEFAULT_RESUME_PAGE_LIMIT,
   parseRecordId,
+  parseResumeListQuery,
   resumeCreateSchema,
   resumeUpdateSchema,
   signedUrlRequestSchema,
@@ -37,6 +39,29 @@ const RESUME_LIST_COLUMNS = [
   "created_at",
   "content",
 ].join(", ");
+
+const RESUME_SUMMARY_COLUMNS = [
+  "id",
+  "title",
+  "full_name",
+  "role",
+  "email",
+  "template_id",
+  "accent_color",
+  "updated_at",
+  "created_at",
+].join(", ");
+
+/**
+ * Strip PostgREST filter delimiters and ILIKE wildcards so user search terms
+ * can never alter `.or(...)` filter structure.
+ */
+export function sanitizePostgrestSearch(raw) {
+  return String(raw || "")
+    .replace(/[,()'"\\*%_]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 const NOT_FOUND_OPT = {
   notFoundCode: "RESUME_NOT_FOUND",
@@ -147,18 +172,82 @@ export function createResumesRouter({ createUserClient, photoUploadRateLimit } =
     }
   );
 
-  // GET /api/resumes — list authenticated user's resumes ordered by updated_at DESC
+  // GET /api/resumes — list authenticated user's resumes with optional pagination, search, sort & summary view
   router.get("/", async (req, res) => {
-    const supabase = createUserClient(req.accessToken);
-    const { data, error } = await supabase
-      .from("resumes")
-      .select(RESUME_LIST_COLUMNS)
-      .eq("user_id", req.user.id)
-      .order("updated_at", { ascending: false });
+    const queryParams = parseResumeListQuery(req.query);
+    const isSummary = queryParams.view === "summary";
+    const isPaginated = queryParams.limit !== undefined || queryParams.offset !== undefined;
+    const limit = queryParams.limit ?? DEFAULT_RESUME_PAGE_LIMIT;
+    const offset = queryParams.offset ?? 0;
+    const sort = queryParams.sort ?? "updated_desc";
+    const columns = isSummary ? RESUME_SUMMARY_COLUMNS : RESUME_LIST_COLUMNS;
 
+    const supabase = createUserClient(req.accessToken);
+    let dbQuery = supabase
+      .from("resumes")
+      .select(columns, isPaginated ? { count: "exact" } : undefined)
+      .eq("user_id", req.user.id);
+
+    if (queryParams.search) {
+      const safeTerm = sanitizePostgrestSearch(queryParams.search);
+      if (!safeTerm) {
+        throw new HttpError(
+          400,
+          "Search query must contain at least one searchable character",
+          "VALIDATION_ERROR"
+        );
+      }
+      dbQuery = dbQuery.or(
+        `title.ilike.%${safeTerm}%,role.ilike.%${safeTerm}%,full_name.ilike.%${safeTerm}%`
+      );
+    }
+
+    if (sort === "created_desc") {
+      dbQuery = dbQuery
+        .order("created_at", { ascending: false, nullsFirst: false })
+        .order("id", { ascending: false });
+    } else if (sort === "template_asc") {
+      dbQuery = dbQuery
+        .order("template_id", { ascending: true, nullsFirst: false })
+        .order("updated_at", { ascending: false, nullsFirst: false })
+        .order("id", { ascending: false });
+    } else {
+      dbQuery = dbQuery
+        .order("updated_at", { ascending: false, nullsFirst: false })
+        .order("id", { ascending: false });
+    }
+
+    if (isPaginated) {
+      dbQuery = dbQuery.range(offset, offset + limit - 1);
+    }
+
+    const { data, count, error } = await dbQuery;
     if (error) throw mapSupabaseError(error, NOT_FOUND_OPT);
-    const enriched = await resolveProfilePhotoUrlsBatch(supabase, data || [], req.user.id);
-    res.status(200).json({ success: true, data: enriched });
+
+    const rows = data || [];
+    const items = isSummary
+      ? rows
+      : await resolveProfilePhotoUrlsBatch(supabase, rows, req.user.id, {
+          onlyPhotoSupportedTemplates: true,
+        });
+
+    if (isPaginated) {
+      const total = typeof count === "number" ? count : items.length;
+      return res.status(200).json({
+        success: true,
+        data: {
+          items,
+          pagination: {
+            limit,
+            offset,
+            total,
+            hasMore: offset + items.length < total,
+          },
+        },
+      });
+    }
+
+    return res.status(200).json({ success: true, data: items });
   });
 
   // GET /api/resumes/:id — retrieve a single resume owned by the authenticated user

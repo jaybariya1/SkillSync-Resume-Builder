@@ -55,7 +55,7 @@ function createFakeDatabase(initial = {}) {
           op: null,
           payload: null,
           filters: [],
-          orderBy: null,
+          orders: [],
           mode: "many",
           actorId: actor.id,
           token,
@@ -76,13 +76,16 @@ function createFakeDatabase(initial = {}) {
 
           if (state.op === "select") {
             let result = rows.filter(matchesAll);
-            if (state.orderBy) {
-              const { col, ascending } = state.orderBy;
-              result = [...result].sort((a, b) =>
-                ascending
-                  ? String(a[col] || "").localeCompare(String(b[col] || ""))
-                  : String(b[col] || "").localeCompare(String(a[col] || ""))
-              );
+            if (state.orders.length > 0) {
+              result = [...result].sort((a, b) => {
+                for (const { col, ascending } of state.orders) {
+                  const cmp = ascending
+                    ? String(a[col] || "").localeCompare(String(b[col] || ""))
+                    : String(b[col] || "").localeCompare(String(a[col] || ""));
+                  if (cmp !== 0) return cmp;
+                }
+                return 0;
+              });
             }
             if (state.mode === "maybeSingle") return { data: result[0] ?? null, error: null };
             if (state.mode === "single") {
@@ -147,7 +150,7 @@ function createFakeDatabase(initial = {}) {
             return builder;
           },
           order(col, { ascending = true } = {}) {
-            state.orderBy = { col, ascending };
+            state.orders.push({ col, ascending });
             return builder;
           },
           maybeSingle() {
