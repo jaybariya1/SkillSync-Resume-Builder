@@ -64,6 +64,20 @@ export const DEFAULT_SKILL_LEVEL = 2;
 export const MIN_SKILL_LEVEL = 0;
 export const MAX_SKILL_LEVEL = 3;
 
+export const PROFILE_PHOTO_STORAGE_PREFIX = "storage:resume-photos/";
+
+export function isStoragePhotoRef(value) {
+  return typeof value === "string" && value.startsWith(PROFILE_PHOTO_STORAGE_PREFIX);
+}
+
+export function isSupabaseSignedUrl(value) {
+  return typeof value === "string" && /\/storage\/v1\/object\/sign\//i.test(value);
+}
+
+function isPersistablePhotoValue(value) {
+  return typeof value === "string" && value.trim().length > 0 && !isSupabaseSignedUrl(value);
+}
+
 /**
  * Normalize a skill level to an integer in [0, 3].
  * Accepts finite numbers and numeric strings (rounded and clamped to 0..3).
@@ -253,6 +267,22 @@ export function normalizeResumeData(raw = {}) {
       ? src.projects
       : [];
 
+  const rawPhoto = asStr(src.profilePhoto);
+  const hasExplicitPhotoRef =
+    Object.prototype.hasOwnProperty.call(src, "profilePhotoRef") && src.profilePhotoRef !== undefined;
+  const rawPhotoRef = hasExplicitPhotoRef ? asStr(src.profilePhotoRef).trim() : "";
+  const isExplicitRemoval = hasExplicitPhotoRef && rawPhotoRef === "";
+
+  const profilePhotoRef = hasExplicitPhotoRef
+    ? isSupabaseSignedUrl(rawPhotoRef)
+      ? ""
+      : rawPhotoRef
+    : isPersistablePhotoValue(rawPhoto)
+      ? rawPhoto
+      : "";
+
+  const profilePhoto = isExplicitRemoval || isStoragePhotoRef(rawPhoto) ? "" : rawPhoto;
+
   return {
     ...src,
     id: src.id ?? null,
@@ -274,10 +304,11 @@ export function normalizeResumeData(raw = {}) {
     summary: asStr(src.summary),
     templateId: asStr(src.templateId),
     accentColor: src.accentColor ?? src.accent ?? null,
-    profilePhoto: asStr(src.profilePhoto),
+    profilePhoto,
+    profilePhotoRef,
     hideSkillLevel: Boolean(src.hideSkillLevel ?? false),
     compactSpacing: Boolean(src.compactSpacing ?? false),
-    showPhoto: src.showPhoto !== undefined ? Boolean(src.showPhoto) : Boolean(asStr(src.profilePhoto)),
+    showPhoto: src.showPhoto !== undefined ? Boolean(src.showPhoto) : Boolean(profilePhoto || profilePhotoRef),
     twoColumnSkills: Boolean(src.twoColumnSkills ?? false),
     pageMargin: typeof src.pageMargin === "string" ? src.pageMargin : "",
     stepOrder: resolveStepOrder(src.stepOrder),

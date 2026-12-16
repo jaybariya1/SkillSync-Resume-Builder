@@ -41,6 +41,8 @@ import {
   createResume,
   updateResume,
   deleteResume,
+  uploadProfilePhoto,
+  refreshProfilePhotoUrl,
 } from "../services/resumeApi";
 import {
   saveSkillGapAnalysis,
@@ -90,6 +92,46 @@ describe("resumeApi & skillGapAnalyzer Express CRUD services", () => {
     expect(mockApi.apiPost).toHaveBeenCalledWith("/api/resumes", { title: "New" });
     expect(mockApi.apiPatch).toHaveBeenCalledWith("/api/resumes/r2", { title: "Edited" });
     expect(mockApi.apiDelete).toHaveBeenCalledWith("/api/resumes/r2");
+  });
+
+  it("routes uploadProfilePhoto (FormData field 'file') and refreshProfilePhotoUrl (JSON) to Express photo endpoints", async () => {
+    const storageRef =
+      "storage:resume-photos/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/11111111-1111-4111-8111-111111111111.png";
+    const signedUrl =
+      "https://example.supabase.co/storage/v1/object/sign/resume-photos/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/11111111-1111-4111-8111-111111111111.png?token=sig";
+
+    mockApi.apiPost
+      .mockResolvedValueOnce({
+        profile_photo: storageRef,
+        profile_photo_url: signedUrl,
+        expires_in: 3600,
+      })
+      .mockResolvedValueOnce({
+        profile_photo_url: signedUrl,
+        expires_in: 3600,
+      });
+
+    const mockFile = new File(["png-bytes"], "avatar.png", { type: "image/png" });
+    const uploadRes = await uploadProfilePhoto(mockFile);
+    expect(uploadRes).toEqual({
+      profile_photo: storageRef,
+      profile_photo_url: signedUrl,
+      expires_in: 3600,
+    });
+
+    const [uploadPath, uploadBody] = mockApi.apiPost.mock.calls[0];
+    expect(uploadPath).toBe("/api/resumes/profile-photo");
+    expect(uploadBody).toBeInstanceOf(FormData);
+    expect(uploadBody.get("file")).toBe(mockFile);
+
+    const refreshRes = await refreshProfilePhotoUrl(storageRef);
+    expect(refreshRes).toEqual({
+      profile_photo_url: signedUrl,
+      expires_in: 3600,
+    });
+    expect(mockApi.apiPost).toHaveBeenNthCalledWith(2, "/api/resumes/profile-photo/signed-url", {
+      profile_photo: storageRef,
+    });
   });
 
   it("routes Skill Gap CRUD and loadUserResumes to Express endpoints with graceful fallbacks", async () => {

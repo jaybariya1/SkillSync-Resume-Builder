@@ -24,6 +24,7 @@ export const ResumeInfoProvider = ({ children }) => {
     templateId: "",
     accentColor: null,
     profilePhoto: "",
+    profilePhotoRef: "",
     hideSkillLevel: false,
     experience: [],
     education: [],

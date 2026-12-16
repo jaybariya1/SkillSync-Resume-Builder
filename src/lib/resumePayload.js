@@ -1,4 +1,9 @@
-import { normalizeResumeData, normalizeSkillLevel } from "./resumeSchema";
+import {
+  normalizeResumeData,
+  normalizeSkillLevel,
+  isStoragePhotoRef,
+  isSupabaseSignedUrl,
+} from "./resumeSchema";
 
 function hasNonEmptyString(val) {
   return typeof val === "string" && val.trim().length > 0;
@@ -59,9 +64,18 @@ export function buildPayload(data, userId) {
     sectionTitles,
     hideSkillLevel,
     profilePhoto,
+    profilePhotoRef,
     // Everything else → content blob
     ...rawSectionData
   } = data;
+
+  const hasExplicitPhotoRef =
+    Object.prototype.hasOwnProperty.call(data, "profilePhotoRef") && profilePhotoRef !== undefined;
+  const candidatePhoto = hasExplicitPhotoRef ? profilePhotoRef : profilePhoto;
+  const persistedPhoto =
+    typeof candidatePhoto === "string" && candidatePhoto.trim() && !isSupabaseSignedUrl(candidatePhoto)
+      ? candidatePhoto.trim()
+      : null;
 
   const cleanedLocationData = stripDerivedFullLocation(rawSectionData);
   const sectionData = Array.isArray(cleanedLocationData.skills)
@@ -78,7 +92,7 @@ export function buildPayload(data, userId) {
     step_order:       stepOrder || [1, 2, 3, 4, 5],
     section_titles:   sectionTitles || {},
     hide_skill_level: hideSkillLevel ?? false,
-    profile_photo:    profilePhoto || null,
+    profile_photo:    persistedPhoto,
     // Content blob: phone, location, summary, links, all section arrays
     content:          sectionData,
     updated_at:       new Date().toISOString(),
@@ -97,21 +111,30 @@ export function rowToResumeData(row) {
   const fullName = typeof safeRow.full_name === "string" ? safeRow.full_name.trim() : "";
   const [firstName = "", ...restName] = fullName ? fullName.split(" ") : [""];
 
+  const storedPhoto = typeof safeRow.profile_photo === "string" ? safeRow.profile_photo : "";
+  const displayPhoto =
+    typeof safeRow.profile_photo_url === "string" && safeRow.profile_photo_url
+      ? safeRow.profile_photo_url
+      : isStoragePhotoRef(storedPhoto)
+        ? ""
+        : storedPhoto;
+
   return normalizeResumeData({
     // Spread section arrays and scalar content fields first
     ...content,
     // Overlay top-level column values (these win over anything in content)
-    id:             safeRow.id ?? null,
-    title:          safeRow.title || "",
-    firstName:      firstName || content.firstName || "",
-    lastName:       restName.join(" ") || content.lastName || "",
-    role:           safeRow.role || "",
-    email:          safeRow.email || "",
-    templateId:     safeRow.template_id || "",
-    accentColor:    safeRow.accent_color || null,
-    stepOrder:      safeRow.step_order || [1, 2, 3, 4, 5],
-    sectionTitles:  safeRow.section_titles || {},
-    hideSkillLevel: safeRow.hide_skill_level ?? false,
-    profilePhoto:   safeRow.profile_photo || "",
+    id:              safeRow.id ?? null,
+    title:           safeRow.title || "",
+    firstName:       firstName || content.firstName || "",
+    lastName:        restName.join(" ") || content.lastName || "",
+    role:            safeRow.role || "",
+    email:           safeRow.email || "",
+    templateId:      safeRow.template_id || "",
+    accentColor:     safeRow.accent_color || null,
+    stepOrder:       safeRow.step_order || [1, 2, 3, 4, 5],
+    sectionTitles:   safeRow.section_titles || {},
+    hideSkillLevel:  safeRow.hide_skill_level ?? false,
+    profilePhoto:    displayPhoto,
+    profilePhotoRef: storedPhoto,
   });
 }
