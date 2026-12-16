@@ -1,125 +1,91 @@
-import * as React from "react"
-import { Slot } from "@radix-ui/react-slot"
-import { cva } from "class-variance-authority"
-import { cn } from "@/lib/utils"
+import * as React from "react";
+import { Slot } from "@radix-ui/react-slot";
+import { cva } from "class-variance-authority";
+import { Loader2 } from "lucide-react";
+import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  // ── Base ──────────────────────────────────────────────────────────────────
   [
     "inline-flex items-center justify-center gap-2 whitespace-nowrap",
-    "font-semibold tracking-[-0.01em] text-sm",
-    "rounded-sm",
-    "transition-all duration-150 ease-out",
+    "font-sans font-medium tracking-[-0.01em] text-sm",
+    "rounded-lg",
+    "transition-colors transition-shadow duration-150 ease-out motion-reduce:transition-none",
     "select-none cursor-pointer",
     "outline-none",
     "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-    "disabled:pointer-events-none disabled:opacity-45",
+    "disabled:pointer-events-none disabled:opacity-50",
+    "aria-disabled:pointer-events-none aria-disabled:opacity-50 aria-disabled:cursor-not-allowed",
     "[&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 [&_svg]:shrink-0",
-    "active:scale-[0.97]",
   ].join(" "),
   {
     variants: {
       variant: {
-
-        // ── Primary — orange gradient, warm glow on hover ──────────────────
         default: [
-          "bg-gradient-to-b from-orange-400 to-orange-500",
-          "text-white",
-          "shadow-[0_1px_0_0_rgba(0,0,0,0.12),inset_0_1px_0_0_rgba(255,255,255,0.18)]",
-          "hover:from-orange-400 hover:to-orange-600",
-          "hover:shadow-[0_4px_14px_rgba(249,115,22,0.45)]",
-          "hover:-translate-y-px",
-          "active:translate-y-0 active:shadow-none",
-          "active:from-orange-600 active:to-orange-600",
+          "bg-primary text-primary-foreground",
+          "shadow-xs",
+          "hover:bg-primary-hover",
+          "active:bg-primary-hover/95",
         ].join(" "),
 
-        // ── Secondary — warm cream, subtle depth ───────────────────────────
         secondary: [
-          "bg-gradient-to-b from-[#fff7ed] to-[#ffedd5]",
-          "text-orange-700",
-          "border border-orange-200",
-          "shadow-[0_1px_0_0_rgba(0,0,0,0.06),inset_0_1px_0_0_rgba(255,255,255,0.9)]",
-          "hover:from-white hover:to-[#fff7ed]",
-          "hover:border-orange-300",
-          "hover:text-orange-800",
-          "hover:-translate-y-px",
-          "hover:shadow-[0_3px_10px_rgba(249,115,22,0.18)]",
-          "active:translate-y-0 active:from-[#ffedd5] active:to-[#fed7aa]",
+          "bg-secondary text-secondary-foreground",
+          "border border-border/80 shadow-xs",
+          "hover:bg-secondary/80 hover:border-border",
+          "active:bg-secondary/70",
         ].join(" "),
 
-        // ── Outline — clean border, fills on hover ─────────────────────────
         outline: [
-          "bg-transparent",
-          "text-foreground",
-          "border border-border",
-          "shadow-[0_1px_2px_rgba(0,0,0,0.05)]",
-          "hover:bg-secondary hover:text-orange-700 hover:border-orange-300",
-          "hover:shadow-[0_2px_8px_rgba(249,115,22,0.12)]",
-          "hover:-translate-y-px",
-          "active:translate-y-0 active:bg-accent active:border-orange-400",
+          "bg-card text-foreground",
+          "border border-border shadow-xs",
+          "hover:bg-secondary hover:text-foreground",
+          "active:bg-secondary/80",
         ].join(" "),
 
-        // ── Ghost — invisible until hover ──────────────────────────────────
         ghost: [
-          "bg-transparent text-muted-foreground",
+          "bg-transparent text-foreground-secondary",
           "border border-transparent",
-          "hover:bg-secondary hover:text-orange-700 hover:border-transparent",
-          "active:bg-accent",
+          "hover:bg-secondary hover:text-foreground",
+          "active:bg-secondary/80",
         ].join(" "),
 
-        // ── Destructive — confident red ────────────────────────────────────
         destructive: [
-          "bg-gradient-to-b from-red-500 to-red-600",
-          "text-white",
-          "shadow-[0_1px_0_0_rgba(0,0,0,0.12),inset_0_1px_0_0_rgba(255,255,255,0.15)]",
-          "hover:from-red-500 hover:to-red-700",
-          "hover:shadow-[0_4px_14px_rgba(239,68,68,0.4)]",
-          "hover:-translate-y-px",
-          "active:translate-y-0 active:shadow-none",
-          "focus-visible:ring-red-500",
+          "bg-destructive text-destructive-foreground",
+          "shadow-xs",
+          "hover:bg-destructive/90",
+          "active:bg-destructive/85",
+          "focus-visible:ring-destructive",
         ].join(" "),
 
-        // ── Link — text-only, underline on hover ───────────────────────────
         link: [
           "bg-transparent text-primary",
-          "underline-offset-4 hover:underline",
-          "h-auto p-0",
-          "shadow-none active:scale-100",
+          "underline-offset-4 hover:underline hover:text-primary-hover",
+          "h-auto p-0 shadow-none",
         ].join(" "),
 
-        // ── AI — special sparkle variant for generate buttons ──────────────
         ai: [
-          "relative overflow-hidden",
-          "bg-gradient-to-r from-orange-500 via-amber-500 to-orange-600",
-          "text-white",
-          "shadow-[0_2px_12px_rgba(249,115,22,0.45),inset_0_1px_0_rgba(255,255,255,0.2)]",
-          "hover:shadow-[0_4px_20px_rgba(249,115,22,0.6)]",
-          "hover:-translate-y-px",
-          "active:translate-y-0",
-          "before:absolute before:inset-0 before:bg-gradient-to-r before:from-white/0 before:via-white/15 before:to-white/0",
-          "before:translate-x-[-100%] before:hover:translate-x-[100%] before:transition-transform before:duration-500",
+          "bg-primary text-primary-foreground",
+          "shadow-xs ring-1 ring-inset ring-white/15",
+          "hover:bg-primary-hover hover:shadow-sm",
+          "active:bg-primary-hover/95",
         ].join(" "),
 
-        // ── Warm — muted amber, softer than primary ────────────────────────
         warm: [
-          "bg-amber-100 text-amber-800",
-          "border border-amber-200",
-          "shadow-[0_1px_2px_rgba(0,0,0,0.05)]",
-          "hover:bg-amber-200 hover:border-amber-300 hover:text-amber-900",
-          "hover:-translate-y-px",
-          "active:translate-y-0 active:bg-amber-200",
+          "bg-primary-soft text-primary-soft-foreground",
+          "border border-primary/25 shadow-xs",
+          "hover:bg-primary/10 hover:border-primary/35",
+          "active:bg-primary/15",
         ].join(" "),
       },
 
       size: {
-        xs:      "h-7  px-2.5 text-xs   rounded-md gap-1",
-        sm:      "h-8  px-3   text-xs   rounded-[calc(var(--radius)-2px)] gap-1.5",
-        default: "h-9  px-4   text-sm   gap-2",
-        lg:      "h-11 px-6   text-base gap-2 rounded-[calc(var(--radius)+2px)]",
-        xl:      "h-12 px-8   text-base gap-2.5 rounded-[calc(var(--radius)+4px)] tracking-[-0.02em]",
-        icon:    "size-9 rounded-[var(--radius)]",
-        "icon-sm": "size-8 rounded-[calc(var(--radius)-2px)]",
-        "icon-lg": "size-11 rounded-[calc(var(--radius)+2px)]",
+        xs: "h-7 px-2.5 text-xs rounded-md gap-1",
+        sm: "h-8 px-3 text-xs rounded-md gap-1.5",
+        default: "h-9 px-4 text-sm rounded-lg gap-2",
+        lg: "h-11 px-5 text-sm rounded-lg gap-2",
+        xl: "h-12 px-6 text-base rounded-xl gap-2.5",
+        icon: "size-9 rounded-lg",
+        "icon-sm": "size-8 rounded-md",
+        "icon-lg": "size-11 rounded-lg",
       },
     },
     defaultVariants: {
@@ -127,17 +93,107 @@ const buttonVariants = cva(
       size: "default",
     },
   }
-)
+);
 
-function Button({ className, variant, size, asChild = false, ...props }) {
-  const Comp = asChild ? Slot : "button"
+function Button({
+  className,
+  variant,
+  size,
+  type,
+  asChild = false,
+  loading = false,
+  disabled,
+  onClick,
+  onKeyDown,
+  tabIndex,
+  children,
+  ...props
+}) {
+  const Comp = asChild ? Slot : "button";
+  const isDisabled = Boolean(disabled || loading);
+
+  const handleClick = (event) => {
+    if (isDisabled) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    onClick?.(event);
+  };
+
+  const handleKeyDown = (event) => {
+    if (isDisabled && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    onKeyDown?.(event);
+  };
+
+  let slotChildren = children;
+  if (asChild && React.isValidElement(children)) {
+    const childOverrides = {};
+    if (isDisabled) {
+      childOverrides.onClick = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      };
+      childOverrides.onKeyDown = (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      };
+    }
+
+    if (loading && children.props?.children !== undefined) {
+      slotChildren = React.cloneElement(
+        children,
+        childOverrides,
+        <>
+          <Loader2
+            className="size-4 animate-spin motion-reduce:animate-none"
+            aria-hidden="true"
+          />
+          {children.props.children}
+        </>
+      );
+    } else if (isDisabled) {
+      slotChildren = React.cloneElement(children, childOverrides);
+    }
+  }
+
   return (
     <Comp
       data-slot="button"
+      data-loading={loading ? "true" : undefined}
+      data-disabled={isDisabled ? "true" : undefined}
+      type={!asChild ? type || "button" : type}
+      aria-busy={loading || undefined}
+      disabled={!asChild ? isDisabled : undefined}
+      aria-disabled={asChild && isDisabled ? true : undefined}
+      tabIndex={asChild && isDisabled ? -1 : tabIndex}
+      onClick={handleClick}
+      onKeyDown={handleKeyDown}
       className={cn(buttonVariants({ variant, size, className }))}
       {...props}
-    />
-  )
+    >
+      {asChild ? (
+        slotChildren
+      ) : (
+        <>
+          {loading && (
+            <Loader2
+              className="size-4 animate-spin motion-reduce:animate-none"
+              aria-hidden="true"
+            />
+          )}
+          {children}
+        </>
+      )}
+    </Comp>
+  );
 }
 
-export { Button, buttonVariants }
+// eslint-disable-next-line react-refresh/only-export-components
+export { Button, buttonVariants };

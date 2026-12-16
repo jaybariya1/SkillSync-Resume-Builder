@@ -4,33 +4,74 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+  /* ── Typography ──────────────────────────────────────────────────────── */
+  --font-sans: var(--font-family-sans);
+  --font-heading: var(--font-family-heading);
+  --font-mono: var(--font-family-mono);
+
+  /* ── Radius ──────────────────────────────────────────────────────────── */
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+
+  /* ── Shadows ─────────────────────────────────────────────────────────── */
+  --shadow-xs: var(--elevation-xs);
+  --shadow-sm: var(--elevation-sm);
+  --shadow-md: var(--elevation-md);
+  --shadow-lg: var(--elevation-lg);
+
+  /* ── Colors ──────────────────────────────────────────────────────────── */
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-foreground-secondary: var(--foreground-secondary);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
+
   --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-soft: var(--primary-soft);
+  --color-primary-soft-foreground: var(--primary-soft-foreground);
+
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
+
   --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-soft: var(--destructive-soft);
+  --color-destructive-soft-foreground: var(--destructive-soft-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-success-soft: var(--success-soft);
+  --color-success-soft-foreground: var(--success-soft-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-warning-soft: var(--warning-soft);
+  --color-warning-soft-foreground: var(--warning-soft-foreground);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-info-soft: var(--info-soft);
+  --color-info-soft-foreground: var(--info-soft-foreground);
+
   --color-border: var(--border);
   --color-input: var(--input);
+  --color-input-background: var(--input-background);
   --color-ring: var(--ring);
+
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
+
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
@@ -42,134 +83,178 @@
 }
 
 :root {
-  /* ── Ember theme ─────────────────────────────── */
+  /* ── Clean Editorial SaaS — Refined Ember (WCAG AA verified) ─────────── */
   --font-size: 16px;
+  --font-family-sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-family-heading: "Plus Jakarta Sans", "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-family-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* Backgrounds — warm white base */
-  --background:         #fdfaf7;
-  --foreground:         #1c0f0a;
-  --card:               #ffffff;
-  --card-foreground:    #1c0f0a;
-  --popover:            #ffffff;
-  --popover-foreground: #1c0f0a;
+  /* Surfaces & Ink */
+  --background: #fafafa;
+  --foreground: #18181b;
+  --foreground-secondary: #52525b;
+  --card: #ffffff;
+  --card-foreground: #18181b;
+  --popover: #ffffff;
+  --popover-foreground: #18181b;
 
-  /* Primary — deep ember orange */
-  --primary:            #ea580c;
+  /* Brand Primary — Refined Ember (5.18:1 white on #c2410c, 7.31:1 on #9a3412) */
+  --primary: #c2410c;
+  --primary-hover: #9a3412;
   --primary-foreground: #ffffff;
+  --primary-soft: #fff7ed;
+  --primary-soft-foreground: #9a3412;
 
-  /* Secondary — warm cream fill */
-  --secondary:            #fff7ed;
-  --secondary-foreground: #9a3412;
+  /* Neutral Secondary & Muted Surfaces */
+  --secondary: #f4f4f5;
+  --secondary-foreground: #18181b;
+  --muted: #f4f4f5;
+  --muted-foreground: #71717a;
 
-  /* Muted — soft off-white */
-  --muted:            #fef3e8;
-  --muted-foreground: #78716c;
+  /* Subtle Warm Highlight Accent */
+  --accent: #fff7ed;
+  --accent-foreground: #9a3412;
 
-  /* Accent — golden highlight */
-  --accent:            #fdba74;
-  --accent-foreground: #7c2d12;
-
-  /* Destructive */
-  --destructive:            #dc2626;
+  /* Semantic Status Colors (soft foregrounds verified >= 4.5:1 WCAG AA) */
+  --destructive: #dc2626;
   --destructive-foreground: #ffffff;
+  --destructive-soft: #fef2f2;
+  --destructive-soft-foreground: #b91c1c;
+  --success: #16a34a;
+  --success-foreground: #ffffff;
+  --success-soft: #f0fdf4;
+  --success-soft-foreground: #15803d;
+  --warning: #d97706;
+  --warning-foreground: #ffffff;
+  --warning-soft: #fffbeb;
+  --warning-soft-foreground: #92400e;
+  --info: #2563eb;
+  --info-foreground: #ffffff;
+  --info-soft: #eff6ff;
+  --info-soft-foreground: #1d4ed8;
 
-  /* Borders & inputs */
-  --border:           #fde3c8;
-  --input:            transparent;
+  /* Borders, Inputs & Focus Ring (4.96:1 on #fafafa, 5.18:1 on #ffffff) */
+  --border: #e7e5e4;
+  --input: #e7e5e4;
   --input-background: #ffffff;
-  --ring:             #f97316;
+  --ring: #c2410c;
 
-  /* Misc */
-  --switch-background:  #fb923c;
+  /* Controls & Weights */
+  --switch-background: #d4d4d8;
   --font-weight-medium: 500;
   --font-weight-normal: 400;
 
-  /* Charts — ember gradient */
-  --chart-1: #ea580c;
-  --chart-2: #f97316;
-  --chart-3: #fb923c;
-  --chart-4: #fdba74;
-  --chart-5: #fef3c7;
+  /* Radius — 8px base */
+  --radius: 0.5rem;
 
-  /* Radius — slightly tighter, more refined */
-  --radius: 0.625rem;
+  /* Elevation */
+  --elevation-xs: 0 1px 2px 0 rgb(24 24 27 / 0.04);
+  --elevation-sm: 0 1px 3px 0 rgb(24 24 27 / 0.06), 0 1px 2px -1px rgb(24 24 27 / 0.04);
+  --elevation-md: 0 4px 12px -2px rgb(24 24 27 / 0.08), 0 2px 4px -2px rgb(24 24 27 / 0.04);
+  --elevation-lg: 0 12px 28px -6px rgb(24 24 27 / 0.12), 0 4px 10px -4px rgb(24 24 27 / 0.05);
+
+  /* Motion */
+  --transition-fast: 150ms cubic-bezier(0.2, 0, 0, 1);
+  --transition-base: 200ms cubic-bezier(0.2, 0, 0, 1);
+  --transition-slow: 300ms cubic-bezier(0.2, 0, 0, 1);
+
+  /* Charts */
+  --chart-1: #ea580c;
+  --chart-2: #16a34a;
+  --chart-3: #2563eb;
+  --chart-4: #d97706;
+  --chart-5: #71717a;
 
   /* Sidebar */
-  --sidebar:                    #ffffff;
-  --sidebar-foreground:         #1c0f0a;
-  --sidebar-primary:            #ea580c;
+  --sidebar: #ffffff;
+  --sidebar-foreground: #18181b;
+  --sidebar-primary: #c2410c;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent:             #fff7ed;
-  --sidebar-accent-foreground:  #9a3412;
-  --sidebar-border:             #fde3c8;
-  --sidebar-ring:               #f97316;
+  --sidebar-accent: #fff7ed;
+  --sidebar-accent-foreground: #9a3412;
+  --sidebar-border: #e7e5e4;
+  --sidebar-ring: #c2410c;
 }
 
 .dark {
-  /* ── Ember dark — warm charcoal, not cold black ── */
-  --background:         #1a0f09;
-  --foreground:         #fef3e8;
-  --card:               #231409;
-  --card-foreground:    #fef3e8;
-  --popover:            #231409;
-  --popover-foreground: #fef3e8;
+  --background: #09090b;
+  --foreground: #fafafa;
+  --foreground-secondary: #d4d4d8;
+  --card: #18181b;
+  --card-foreground: #fafafa;
+  --popover: #18181b;
+  --popover-foreground: #fafafa;
 
-  --primary:            #f97316;
-  --primary-foreground: #ffffff;
+  /* Dark Primary (6.32:1 #18181b on #f97316) */
+  --primary: #f97316;
+  --primary-hover: #fb923c;
+  --primary-foreground: #18181b;
+  --primary-soft: #2a160c;
+  --primary-soft-foreground: #fdba74;
 
-  --secondary:            #2d1a10;
-  --secondary-foreground: #fdba74;
+  --secondary: #27272a;
+  --secondary-foreground: #fafafa;
+  --muted: #27272a;
+  --muted-foreground: #a1a1aa;
 
-  --muted:            #2d1a10;
-  --muted-foreground: #a8a29e;
-
-  --accent:            #3d200e;
+  --accent: #2a160c;
   --accent-foreground: #fdba74;
 
-  --destructive:            #f87171;
+  --destructive: #dc2626;
   --destructive-foreground: #ffffff;
+  --destructive-soft: #2b1215;
+  --destructive-soft-foreground: #f87171;
+  --success: #22c55e;
+  --success-foreground: #052e16;
+  --success-soft: #0f2918;
+  --success-soft-foreground: #4ade80;
+  --warning: #f59e0b;
+  --warning-foreground: #18181b;
+  --warning-soft: #2b210d;
+  --warning-soft-foreground: #fbbf24;
+  --info: #3b82f6;
+  --info-foreground: #ffffff;
+  --info-soft: #10203a;
+  --info-soft-foreground: #60a5fa;
 
-  --border:           #3d200e;
-  --input:            transparent;
-  --input-background: #231409;
-  --ring:             #f97316;
+  --border: #27272a;
+  --input: #27272a;
+  --input-background: #18181b;
+  --ring: #f97316;
 
-  --switch-background: #ea580c;
+  --switch-background: #3f3f46;
+
+  --elevation-xs: 0 1px 2px 0 rgb(0 0 0 / 0.25);
+  --elevation-sm: 0 1px 3px 0 rgb(0 0 0 / 0.35), 0 1px 2px -1px rgb(0 0 0 / 0.25);
+  --elevation-md: 0 4px 12px -2px rgb(0 0 0 / 0.45), 0 2px 4px -2px rgb(0 0 0 / 0.3);
+  --elevation-lg: 0 12px 28px -6px rgb(0 0 0 / 0.55), 0 4px 10px -4px rgb(0 0 0 / 0.35);
 
   --chart-1: #f97316;
-  --chart-2: #fb923c;
-  --chart-3: #fbbf24;
-  --chart-4: #fdba74;
-  --chart-5: #fed7aa;
+  --chart-2: #22c55e;
+  --chart-3: #3b82f6;
+  --chart-4: #f59e0b;
+  --chart-5: #a1a1aa;
 
-  --sidebar:                    #1a0f09;
-  --sidebar-foreground:         #fef3e8;
-  --sidebar-primary:            #f97316;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent:             #2d1a10;
-  --sidebar-accent-foreground:  #fdba74;
-  --sidebar-border:             #3d200e;
-  --sidebar-ring:               #f97316;
+  --sidebar: #18181b;
+  --sidebar-foreground: #fafafa;
+  --sidebar-primary: #f97316;
+  --sidebar-primary-foreground: #18181b;
+  --sidebar-accent: #2a160c;
+  --sidebar-accent-foreground: #fdba74;
+  --sidebar-border: #27272a;
+  --sidebar-ring: #f97316;
 }
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
-  }
-  body {
-    @apply bg-background text-foreground;
-    -ms-overflow-style: none;
-  }
-  body::-webkit-scrollbar {
-    display: none;
-  }
-  html {
-    scrollbar-width: none;
-  }
-  html::-webkit-scrollbar {
-    display: none;
+    @apply border-border outline-ring;
   }
 
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+  }
+
+  /* Preserved rich-text editor and resume template list rules */
   .editor ul {
     list-style-type: disc;
     padding-left: 20px;
@@ -188,20 +273,55 @@
   }
 
   .preview ul {
-  list-style-type: disc;
-  padding-left: 1.5rem;
+    list-style-type: disc;
+    padding-left: 1.5rem;
+  }
+
+  .preview ol {
+    list-style-type: decimal;
+    padding-left: 1.5rem;
+  }
+
+  .preview li {
+    margin-bottom: 0.25rem;
+  }
 }
 
-.preview ol {
-  list-style-type: decimal;
-  padding-left: 1.5rem;
-}
+/* ── Opt-in Typography Scale (scoped classes to avoid bleeding into #resume-preview) ── */
+@layer components {
+  .text-display {
+    @apply font-heading text-4xl sm:text-5xl font-extrabold tracking-tight leading-[1.1] text-foreground;
+  }
 
-.preview li {
-  margin-bottom: 0.25rem;
-}
+  .text-page-title {
+    @apply font-heading text-2xl sm:text-3xl font-bold tracking-tight leading-tight text-foreground;
+  }
 
+  .text-section-title {
+    @apply font-heading text-lg sm:text-xl font-semibold tracking-tight leading-snug text-foreground;
+  }
+
+  .text-card-title {
+    @apply font-heading text-base font-semibold tracking-tight leading-snug text-foreground;
+  }
+
+  .text-body {
+    @apply font-sans text-sm leading-relaxed text-foreground-secondary;
+  }
+
+  .text-label {
+    @apply font-sans text-sm font-medium leading-none text-foreground;
+  }
+
+  .text-helper {
+    @apply font-sans text-xs leading-normal text-muted-foreground;
+  }
+
+  .text-caption {
+    @apply font-sans text-[11px] font-medium uppercase tracking-wider text-muted-foreground;
+  }
+
+  .text-metric {
+    @apply font-mono tabular-nums font-semibold tracking-tight;
+  }
 }
-/* @tailwind base;
-@tailwind components;
-@tailwind utilities; */
