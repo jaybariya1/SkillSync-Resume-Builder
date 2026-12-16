@@ -14,6 +14,7 @@ import { createResume, deleteResume, getResumeById, listResumes } from "../servi
 import { stripDerivedFullLocation } from "../lib/resumePayload";
 import { isStoragePhotoRef, isSupabaseSignedUrl } from "../lib/resumeSchema";
 import { filterAndSortResumes, RESUME_FILTER_OPTIONS } from "../lib/dashboardUtils";
+import { useToast } from "../components/ui/toast.jsx";
 import { template } from "lodash";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -422,6 +423,7 @@ export default function Dashboard() {
   const hasLoadedOnceRef = useRef(false);
   const { user, profile } = useAuth();
   const navigate = useNavigate();
+  const { toast } = useToast();
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -526,8 +528,17 @@ export default function Dashboard() {
       } else {
         setResumes(prev => prev.filter(r => r.id !== id));
       }
+      toast({
+        variant: "success",
+        title: "Resume deleted",
+        description: "Your resume has been removed.",
+      });
     } catch {
-      alert("Could not delete resume. Please try again.");
+      toast({
+        variant: "destructive",
+        title: "Could not delete resume",
+        description: "Please try again.",
+      });
     }
   };
 

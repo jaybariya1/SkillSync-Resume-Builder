@@ -212,6 +212,60 @@ describe("Button compatibility & asChild accessibility", () => {
     expect(onChildClick).not.toHaveBeenCalled();
   });
 
+  it("prevents child tabIndex, aria-disabled, and aria-busy props from overriding disabled/loading Button asChild", () => {
+    render(
+      <div>
+        <Button asChild disabled>
+          <a href="#disabled-child" tabIndex={0} aria-disabled={false}>
+            Disabled Override Attempt
+          </a>
+        </Button>
+        <Button asChild loading>
+          <a href="#loading-child" tabIndex={0} aria-disabled={false} aria-busy={false}>
+            Loading Override Attempt
+          </a>
+        </Button>
+      </div>
+    );
+
+    const disabledLink = screen.getByRole("link", { name: "Disabled Override Attempt" });
+    expect(disabledLink.getAttribute("tabindex")).toBe("-1");
+    expect(disabledLink.getAttribute("aria-disabled")).toBe("true");
+
+    const loadingLink = screen.getByRole("link", { name: "Loading Override Attempt" });
+    expect(loadingLink.getAttribute("tabindex")).toBe("-1");
+    expect(loadingLink.getAttribute("aria-disabled")).toBe("true");
+    expect(loadingLink.getAttribute("aria-busy")).toBe("true");
+  });
+
+  it("preserves non-activation keyboard callbacks and child refs when Button asChild is disabled", () => {
+    const childKeyDown = vi.fn();
+    const childRef = React.createRef();
+
+    render(
+      <Button asChild disabled>
+        <a ref={childRef} href="#nav" onKeyDown={childKeyDown}>
+          Nav Item
+        </a>
+      </Button>
+    );
+
+    const link = screen.getByRole("link", { name: "Nav Item" });
+    expect(childRef.current).toBe(link);
+
+    // Activation keys must be blocked
+    fireEvent.keyDown(link, { key: "Enter" });
+    fireEvent.keyDown(link, { key: " " });
+    expect(childKeyDown).not.toHaveBeenCalled();
+
+    // Non-activation keys (Escape, ArrowDown) must still reach child handler
+    fireEvent.keyDown(link, { key: "Escape" });
+    fireEvent.keyDown(link, { key: "ArrowDown" });
+    expect(childKeyDown).toHaveBeenCalledTimes(2);
+    expect(childKeyDown.mock.calls[0][0].key).toBe("Escape");
+    expect(childKeyDown.mock.calls[1][0].key).toBe("ArrowDown");
+  });
+
   it("renders Input, Textarea, Label, Card, Badge, Tabs, Progress, and Separator cleanly", () => {
     render(
       <Card>
@@ -524,6 +578,147 @@ describe("AlertDialog (Radix-backed) accessibility & async actions", () => {
     });
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   });
+
+  it("prevents same-tick double-clicks from invoking an async destructive AlertDialogAction twice, and resets guard on failure", async () => {
+    let rejectFirst;
+    let resolveSecond;
+    const onConfirm = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, rej) => {
+            rejectFirst = rej;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((res) => {
+            resolveSecond = res;
+          })
+      );
+
+    render(
+      <AlertDialog defaultOpen>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete permanently?</AlertDialogTitle>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={onConfirm}>
+              Confirm
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    );
+
+    const confirmBtn = screen.getByRole("button", { name: "Confirm" });
+    // Two synchronous clicks in the same tick before React flushes disabled state
+    fireEvent.click(confirmBtn);
+    fireEvent.click(confirmBtn);
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+
+    // Failure resets synchronous guard so user can retry
+    await act(async () => {
+      rejectFirst(new Error("Temporary error"));
+    });
+    await waitFor(() => expect(confirmBtn.disabled).toBe(false));
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+
+    // Retry fires cleanly once, blocks rapid second click, then closes on success
+    fireEvent.click(confirmBtn);
+    fireEvent.click(confirmBtn);
+    expect(onConfirm).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      resolveSecond();
+    });
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  });
+
+  it("prevents mouse and keyboard activation when AlertDialogAction uses asChild with disabled or loading", () => {
+    const childClick = vi.fn();
+    const childKeyDown = vi.fn();
+    const childRef = React.createRef();
+
+    const { rerender } = render(
+      <AlertDialog defaultOpen>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Link Action</AlertDialogTitle>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction asChild disabled>
+              <a
+                ref={childRef}
+                href="#delete"
+                tabIndex={0}
+                aria-disabled={false}
+                onClick={childClick}
+                onKeyDown={childKeyDown}
+              >
+                Delete Link
+              </a>
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    );
+
+    const disabledLink = screen.getByRole("link", { name: "Delete Link" });
+    expect(childRef.current).toBe(disabledLink);
+    expect(disabledLink.getAttribute("tabindex")).toBe("-1");
+    expect(disabledLink.getAttribute("aria-disabled")).toBe("true");
+    expect(disabledLink.querySelector("button")).toBeNull();
+
+    fireEvent.click(disabledLink);
+    fireEvent.keyDown(disabledLink, { key: "Enter" });
+    fireEvent.keyDown(disabledLink, { key: " " });
+    expect(childClick).not.toHaveBeenCalled();
+    expect(childKeyDown).not.toHaveBeenCalled();
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+
+    // Non-activation key still reaches child handler
+    fireEvent.keyDown(disabledLink, { key: "ArrowLeft" });
+    expect(childKeyDown).toHaveBeenCalledTimes(1);
+
+    // Loading state with asChild renders spinner without nested interactive element and blocks activation
+    rerender(
+      <AlertDialog defaultOpen>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Link Action</AlertDialogTitle>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction asChild loading>
+              <a
+                href="#delete"
+                tabIndex={0}
+                aria-busy={false}
+                onClick={childClick}
+              >
+                Deleting Link
+              </a>
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    );
+
+    const loadingLink = screen.getByRole("link", { name: "Deleting Link" });
+    expect(loadingLink.getAttribute("aria-busy")).toBe("true");
+    expect(loadingLink.getAttribute("aria-disabled")).toBe("true");
+    expect(loadingLink.getAttribute("tabindex")).toBe("-1");
+    expect(loadingLink.querySelector("button")).toBeNull();
+    expect(loadingLink.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
+
+    fireEvent.click(loadingLink);
+    fireEvent.keyDown(loadingLink, { key: "Enter" });
+    expect(childClick).not.toHaveBeenCalled();
+  });
 });
 
 describe("Skeleton, EmptyState & Toast lifecycle", () => {
@@ -671,5 +866,77 @@ describe("Skeleton, EmptyState & Toast lifecycle", () => {
     expect(screen.getByRole("status").textContent).toContain("Heads up");
     fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
     expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a duplicate-refreshed toast paused while hovered or focused until the user leaves", () => {
+    vi.useFakeTimers();
+
+    function DuplicateTrigger() {
+      const { toast } = useToast();
+      return (
+        <div>
+          <Button
+            onClick={() =>
+              toast({ title: "Syncing", description: "Please wait", variant: "info", duration: 2000 })
+            }
+          >
+            Trigger Info
+          </Button>
+          <Button
+            onClick={() =>
+              toast({ title: "Save failed", variant: "destructive", duration: 2000 })
+            }
+          >
+            Trigger Error
+          </Button>
+        </div>
+      );
+    }
+
+    render(
+      <ToastProvider>
+        <DuplicateTrigger />
+      </ToastProvider>
+    );
+
+    // 1. Hovered toast refreshed by duplicate stays paused until mouseLeave
+    fireEvent.click(screen.getByRole("button", { name: "Trigger Info" }));
+    const infoToast = screen.getByRole("status");
+    fireEvent.mouseEnter(infoToast);
+
+    // Fire duplicate while hovered -> must NOT auto-dismiss while hovered
+    fireEvent.click(screen.getByRole("button", { name: "Trigger Info" }));
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(screen.getByRole("status")).toBeTruthy();
+
+    // After mouseLeave, refreshed full duration (2000ms) runs and dismisses
+    fireEvent.mouseLeave(screen.getByRole("status"));
+    act(() => {
+      vi.advanceTimersByTime(1500);
+    });
+    expect(screen.getByRole("status")).toBeTruthy();
+    act(() => {
+      vi.advanceTimersByTime(600);
+    });
+    expect(screen.queryByRole("status")).toBeNull();
+
+    // 2. Focused toast refreshed by duplicate stays paused until blur
+    fireEvent.click(screen.getByRole("button", { name: "Trigger Error" }));
+    const errorToast = screen.getByRole("alert");
+    fireEvent.focus(errorToast);
+
+    fireEvent.click(screen.getByRole("button", { name: "Trigger Error" }));
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(screen.getByRole("alert")).toBeTruthy();
+
+    fireEvent.blur(screen.getByRole("alert"), { relatedTarget: document.body });
+    act(() => {
+      vi.advanceTimersByTime(2100);
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

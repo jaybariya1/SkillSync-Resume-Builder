@@ -3,12 +3,14 @@ import { useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, Briefcase, Sparkles, Target, Trash2 } from "lucide-react";
 import { deleteSkillGapAnalysis, loadSkillGapAnalysisById } from "../services/skillGapAnalyzer";
 import ResultsView from "../components/skill-gap/ResultsView";
+import { useToast } from "../components/ui/toast.jsx";
 
 // ─── Page Shell ───────────────────────────────────────────────────────────────
 
 export default function SkillGapDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { toast } = useToast();
   const [analysis, setAnalysis] = useState(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
@@ -41,11 +43,20 @@ export default function SkillGapDetail() {
     setDeleting(true);
     try {
       await deleteSkillGapAnalysis(id);
+      toast({
+        variant: "success",
+        title: "Analysis deleted",
+        description: "Your skill gap analysis has been removed.",
+      });
       navigate("/dashboard");
     } catch {
       setDeleting(false);
       setConfirmDelete(false);
-      alert("Could not delete. Please try again.");
+      toast({
+        variant: "destructive",
+        title: "Could not delete analysis",
+        description: "Please try again.",
+      });
     }
   };
 

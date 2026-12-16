@@ -134,6 +134,8 @@ function Button({
   if (asChild && React.isValidElement(children)) {
     const childOverrides = {};
     if (isDisabled) {
+      childOverrides.tabIndex = -1;
+      childOverrides["aria-disabled"] = true;
       childOverrides.onClick = (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -142,8 +144,13 @@ function Button({
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
           event.stopPropagation();
+          return;
         }
+        children.props?.onKeyDown?.(event);
       };
+    }
+    if (loading) {
+      childOverrides["aria-busy"] = true;
     }
 
     if (loading && children.props?.children !== undefined) {
@@ -158,7 +165,7 @@ function Button({
           {children.props.children}
         </>
       );
-    } else if (isDisabled) {
+    } else if (Object.keys(childOverrides).length > 0) {
       slotChildren = React.cloneElement(children, childOverrides);
     }
   }

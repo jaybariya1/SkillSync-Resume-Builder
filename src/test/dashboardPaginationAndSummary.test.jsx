@@ -63,6 +63,7 @@ vi.mock("../context/AuthContext.jsx", () => ({
 
 import Dashboard from "../pages/Dashboard";
 import SkillGapAnalyzer from "../pages/SkillGapAnalyzer";
+import { ToastProvider } from "../components/ui/toast.jsx";
 
 const STORAGE_REF =
   "storage:resume-photos/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/11111111-1111-4111-8111-111111111111.png";
@@ -130,11 +131,13 @@ describe("Dashboard — server-side pagination, search, sorting, stale-response 
       });
 
     render(
-      <MemoryRouter initialEntries={["/dashboard"]}>
-        <Routes>
-          <Route path="/dashboard" element={<Dashboard />} />
-        </Routes>
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={["/dashboard"]}>
+          <Routes>
+            <Route path="/dashboard" element={<Dashboard />} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
     );
 
     await waitFor(() => expect(screen.getByText("Resume 1")).toBeTruthy());
@@ -196,11 +199,13 @@ describe("Dashboard — server-side pagination, search, sorting, stale-response 
         .mockReturnValueOnce(fastSortDeferred.promise);
 
       render(
-        <MemoryRouter initialEntries={["/dashboard"]}>
-          <Routes>
-            <Route path="/dashboard" element={<Dashboard />} />
-          </Routes>
-        </MemoryRouter>
+        <ToastProvider>
+          <MemoryRouter initialEntries={["/dashboard"]}>
+            <Routes>
+              <Route path="/dashboard" element={<Dashboard />} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
       );
 
       await waitFor(() => expect(screen.getByText("Resume 1")).toBeTruthy());
@@ -274,11 +279,13 @@ describe("Dashboard — server-side pagination, search, sorting, stale-response 
       });
 
     render(
-      <MemoryRouter initialEntries={["/dashboard"]}>
-        <Routes>
-          <Route path="/dashboard" element={<Dashboard />} />
-        </Routes>
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={["/dashboard"]}>
+          <Routes>
+            <Route path="/dashboard" element={<Dashboard />} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
     );
 
     await waitFor(() => expect(screen.getByText(/Backend temporarily unavailable/i)).toBeTruthy());
@@ -306,11 +313,13 @@ describe("Dashboard — safe resume duplication via GET /api/resumes/:id", () =>
     mockResumeApi.getResumeById.mockRejectedValueOnce(new Error("Resume fetch failed"));
 
     render(
-      <MemoryRouter initialEntries={["/dashboard"]}>
-        <Routes>
-          <Route path="/dashboard" element={<Dashboard />} />
-        </Routes>
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={["/dashboard"]}>
+          <Routes>
+            <Route path="/dashboard" element={<Dashboard />} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
     );
 
     await waitFor(() => expect(screen.getByText("Storage Card")).toBeTruthy());
@@ -423,11 +432,13 @@ describe("Dashboard — safe resume duplication via GET /api/resumes/:id", () =>
       });
 
     render(
-      <MemoryRouter initialEntries={["/dashboard"]}>
-        <Routes>
-          <Route path="/dashboard" element={<Dashboard />} />
-        </Routes>
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={["/dashboard"]}>
+          <Routes>
+            <Route path="/dashboard" element={<Dashboard />} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
     );
 
     await waitFor(() => expect(screen.getByText("Resume 1")).toBeTruthy());
@@ -498,11 +509,13 @@ describe("Dashboard — safe resume duplication via GET /api/resumes/:id", () =>
     mockResumeApi.deleteResume.mockResolvedValueOnce({ id: page2LastItem.id, deleted: true });
 
     render(
-      <MemoryRouter initialEntries={["/dashboard"]}>
-        <Routes>
-          <Route path="/dashboard" element={<Dashboard />} />
-        </Routes>
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={["/dashboard"]}>
+          <Routes>
+            <Route path="/dashboard" element={<Dashboard />} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
     );
 
     await waitFor(() => expect(screen.getByText("Resume 1")).toBeTruthy());

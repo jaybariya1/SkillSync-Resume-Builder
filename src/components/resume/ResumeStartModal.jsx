@@ -1,10 +1,30 @@
-import React, { useRef, useState, useContext } from "react";
+import React, { useRef, useState, useContext, useEffect, useId } from "react";
 import {
-  FileText, Upload, Linkedin, ArrowRight, X, Sparkles,
-  ArrowLeft, CheckCircle, AlertCircle, Loader2,
+  FileText,
+  Upload,
+  Linkedin,
+  ArrowRight,
+  Sparkles,
+  ArrowLeft,
+  CheckCircle,
+  AlertCircle,
+  Loader2,
+  Info,
 } from "lucide-react";
 import { ResumeInfoContext } from "../../context/ResumeInfoContext";
 import { apiPost } from "../../services/apiClient";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Label } from "../ui/label";
+import { Badge } from "../ui/badge";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "../ui/dialog";
 
 const MAX_PDF_BYTES = 10 * 1024 * 1024; // 10 MB
 
@@ -16,9 +36,8 @@ const OPTIONS = [
     title: "Start from scratch",
     description: "Build your resume step-by-step with AI assistance.",
     badge: "Most popular",
-    badgeColor: "text-orange-600 bg-orange-50 border-orange-200",
-    cardStyle: "bg-gradient-to-br from-orange-50 to-white border-orange-200 hover:border-orange-400",
-    iconStyle: "bg-gradient-to-br from-orange-500 to-red-500",
+    badgeVariant: "accent",
+    iconBg: "bg-primary-soft text-primary-soft-foreground border-primary/20",
   },
   {
     id: "upload",
@@ -26,9 +45,8 @@ const OPTIONS = [
     title: "Upload existing resume",
     description: "Import a PDF and let AI parse and fill your resume.",
     badge: "Quick start",
-    badgeColor: "text-sky-600 bg-sky-50 border-sky-200",
-    cardStyle: "bg-gradient-to-br from-sky-50 to-white border-sky-200 hover:border-sky-400",
-    iconStyle: "bg-gradient-to-br from-sky-500 to-blue-600",
+    badgeVariant: "info",
+    iconBg: "bg-info-soft text-info-soft-foreground border-info/20",
   },
   {
     id: "linkedin",
@@ -36,9 +54,8 @@ const OPTIONS = [
     title: "Import from LinkedIn",
     description: "Paste your LinkedIn URL and auto-fill your profile.",
     badge: "Fastest",
-    badgeColor: "text-blue-700 bg-blue-50 border-blue-200",
-    cardStyle: "bg-gradient-to-br from-blue-50 to-white border-blue-200 hover:border-blue-400",
-    iconStyle: "bg-[#0077b5]",
+    badgeVariant: "secondary",
+    iconBg: "bg-secondary text-foreground border-border",
   },
 ];
 
@@ -84,11 +101,13 @@ function normalizeResumeData(raw) {
     description: edu.description || "",
   }));
 
-  const skills = (raw.skills || []).map((s) => ({
-    id: Date.now().toString() + Math.random(),
-    name: typeof s === "string" ? s : (s.name || ""),
-    level: levelToIndex(typeof s === "string" ? 1 : s.level),
-  })).filter((s) => s.name.trim() !== "");
+  const skills = (raw.skills || [])
+    .map((s) => ({
+      id: Date.now().toString() + Math.random(),
+      name: typeof s === "string" ? s : s.name || "",
+      level: levelToIndex(typeof s === "string" ? 1 : s.level),
+    }))
+    .filter((s) => s.name.trim() !== "");
 
   const project = (raw.project || raw.projects || []).map((p) => ({
     id: Date.now().toString() + Math.random(),
@@ -123,9 +142,14 @@ function normalizeResumeData(raw) {
 }
 
 // ─── Main Modal ───────────────────────────────────────────────────────────────
-export default function ResumeStartModal({ onSelect, onClose }) {
+export default function ResumeStartModal({ isOpen = true, onSelect, onClose }) {
   const { setResumeData } = useContext(ResumeInfoContext);
-  const fileInputRef = useRef();
+  const fileInputRef = useRef(null);
+  const previouslyFocusedRef = useRef(null);
+  const isBusyRef = useRef(false);
+  const requestSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  const linkedinInputId = useId();
 
   // view: "options" | "upload" | "linkedin"
   const [view, setView] = useState("options");
@@ -135,7 +159,19 @@ export default function ResumeStartModal({ onSelect, onClose }) {
   const [parsedData, setParsedData] = useState(null);
   const [fileName, setFileName] = useState("");
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      isBusyRef.current = false;
+      requestSeqRef.current += 1;
+    };
+  }, []);
+
+  const isLoading = status === "loading";
+
   const reset = () => {
+    if (isBusyRef.current) return;
     setStatus("idle");
     setErrorMsg("");
     setParsedData(null);
@@ -143,15 +179,47 @@ export default function ResumeStartModal({ onSelect, onClose }) {
     setLinkedinUrl("");
   };
 
-  const goBack = () => { reset(); setView("options"); };
+  const goBack = () => {
+    if (isLoading || isBusyRef.current) return;
+    reset();
+    setView("options");
+  };
+
+  const handleOpenChange = (nextOpen) => {
+    if (!nextOpen) {
+      if (isLoading || isBusyRef.current) return;
+      onClose?.();
+    }
+  };
+
+  const handleOpenAutoFocus = () => {
+    if (typeof document !== "undefined" && document.activeElement instanceof HTMLElement) {
+      previouslyFocusedRef.current = document.activeElement;
+    }
+  };
+
+  const handleCloseAutoFocus = (event) => {
+    const target = previouslyFocusedRef.current;
+    if (target && target.isConnected && typeof target.focus === "function") {
+      event.preventDefault();
+      target.focus({ preventScroll: true });
+      previouslyFocusedRef.current = null;
+    }
+  };
 
   // ── Scratch ──────────────────────────────────────────────────────────────
-  const handleScratch = () => onSelect("scratch");
+  const handleScratch = () => {
+    if (isLoading || isBusyRef.current) return;
+    onSelect("scratch");
+  };
 
   // ── Upload PDF ───────────────────────────────────────────────────────────
   const handleFileChange = async (e) => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    // Reset input immediately so the same file can be re-selected if needed
+    e.target.value = "";
+    if (!file || isBusyRef.current) return;
+
     if (file.type !== "application/pdf") {
       setErrorMsg("Only PDF files are supported.");
       setStatus("error");
@@ -162,28 +230,41 @@ export default function ResumeStartModal({ onSelect, onClose }) {
       setStatus("error");
       return;
     }
+
+    isBusyRef.current = true;
+    const seq = ++requestSeqRef.current;
     setFileName(file.name);
     setStatus("loading");
     setErrorMsg("");
+
     try {
       const parsed = await parseResumePdf(file);
+      if (!mountedRef.current || seq !== requestSeqRef.current) return;
       setParsedData(parsed);
       setStatus("success");
     } catch (err) {
-      setErrorMsg(err.message || "Failed to parse resume. Please try again.");
+      if (!mountedRef.current || seq !== requestSeqRef.current) return;
+      setErrorMsg(err?.message || "Failed to parse resume. Please try again.");
       setStatus("error");
+    } finally {
+      if (seq === requestSeqRef.current) {
+        isBusyRef.current = false;
+      }
     }
-    // Reset input so the same file can be re-selected if needed
-    e.target.value = "";
   };
 
   const applyUploadedResume = () => {
-    if (!parsedData) return;
+    if (!parsedData || isBusyRef.current) return;
     const normalized = normalizeResumeData(parsedData);
     setResumeData({
-      id: null, title: "", website: "",
-      hideSkillLevel: false, certifications: [],
-      languages: [], volunteer: [], awards: [],
+      id: null,
+      title: "",
+      website: "",
+      hideSkillLevel: false,
+      certifications: [],
+      languages: [],
+      volunteer: [],
+      awards: [],
       ...normalized,
     });
     onSelect("prefilled");
@@ -191,263 +272,352 @@ export default function ResumeStartModal({ onSelect, onClose }) {
 
   // ── LinkedIn ─────────────────────────────────────────────────────────────
   const handleLinkedinSubmit = async () => {
+    if (isBusyRef.current) return;
+
     const url = linkedinUrl.trim();
-    if (!url) { setErrorMsg("Please enter your LinkedIn URL."); setStatus("error"); return; }
+    if (!url) {
+      setErrorMsg("Please enter your LinkedIn URL.");
+      setStatus("error");
+      return;
+    }
     if (!url.includes("linkedin.com")) {
       setErrorMsg("Please enter a valid LinkedIn profile URL.");
       setStatus("error");
       return;
     }
+
+    isBusyRef.current = true;
+    const seq = ++requestSeqRef.current;
     setStatus("loading");
     setErrorMsg("");
+
     try {
       const parsed = await parseLinkedinProfile(url);
+      if (!mountedRef.current || seq !== requestSeqRef.current) return;
       setParsedData(parsed);
       setStatus("success");
     } catch (err) {
-      setErrorMsg(err.message || "Failed to import LinkedIn profile. Please try again.");
+      if (!mountedRef.current || seq !== requestSeqRef.current) return;
+      setErrorMsg(err?.message || "Failed to import LinkedIn profile. Please try again.");
       setStatus("error");
+    } finally {
+      if (seq === requestSeqRef.current) {
+        isBusyRef.current = false;
+      }
     }
   };
 
   const applyLinkedinData = () => {
-    if (!parsedData) return;
+    if (!parsedData || isBusyRef.current) return;
     const normalized = normalizeResumeData(parsedData);
     setResumeData({
-      id: null, title: "", website: "",
-      hideSkillLevel: false, certifications: [],
-      languages: [], volunteer: [], awards: [],
+      id: null,
+      title: "",
+      website: "",
+      hideSkillLevel: false,
+      certifications: [],
+      languages: [],
+      volunteer: [],
+      awards: [],
       ...normalized,
     });
     onSelect("prefilled");
   };
 
+  const headerMeta =
+    view === "upload"
+      ? {
+          title: "Upload Resume",
+          subtitle: "We'll parse your PDF and auto-fill the form",
+        }
+      : view === "linkedin"
+        ? {
+            title: "Import from LinkedIn",
+            subtitle: "Paste your public LinkedIn profile URL",
+          }
+        : {
+            title: "Create a new resume",
+            subtitle: "Choose how you'd like to get started",
+          };
+
   // ─── Render ───────────────────────────────────────────────────────────────
   return (
     <>
-      {/* Backdrop */}
-      <div
-        className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[9998] animate-in fade-in duration-200"
-        onClick={onClose}
-      />
+      {/* Hidden file input kept in container tree so programmatic clicks and existing queries stay compatible */}
+      {isOpen && view === "upload" && (
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".pdf"
+          tabIndex={-1}
+          aria-hidden="true"
+          disabled={isLoading}
+          className="hidden"
+          onChange={handleFileChange}
+        />
+      )}
 
-      {/* Modal */}
-      <div className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-[9999] w-[calc(100vw-32px)] max-w-[500px] bg-white rounded-xl shadow-2xl p-7 font-sans animate-in fade-in zoom-in-95 duration-200">
-
-        {/* Close */}
-        <button
-          onClick={onClose}
-          className="absolute top-4 right-4 w-8 h-8 rounded-full bg-stone-100 hover:bg-stone-200 flex items-center justify-center text-stone-500 hover:text-stone-800 transition-colors"
+      <Dialog open={Boolean(isOpen)} onOpenChange={handleOpenChange}>
+        <DialogContent
+          showCloseButton={!isLoading}
+          closeOnEscape={!isLoading}
+          closeOnOverlayClick={!isLoading}
+          onOpenAutoFocus={handleOpenAutoFocus}
+          onCloseAutoFocus={handleCloseAutoFocus}
+          className="max-w-[520px] gap-5"
         >
-          <X size={16} />
-        </button>
-
-        {/* ── VIEW: OPTIONS ───────────────────────────────────────────── */}
-        {view === "options" && (
-          <>
-            {/* Header */}
-            <div className="flex items-center gap-3 mb-6">
-              <div className="w-11 h-11 rounded-md bg-gradient-to-br from-orange-500 to-red-500 flex items-center justify-center shadow-lg shadow-orange-200 flex-shrink-0">
-                <Sparkles size={20} className="text-white" />
-              </div>
-              <div>
-                <h2 className="text-lg font-extrabold text-stone-900 tracking-tight">Create a new resume</h2>
-                <p className="text-sm text-stone-500">Choose how you'd like to get started</p>
+          <DialogHeader className="border-b border-border pb-4">
+            <div className="flex items-center gap-3">
+              {view === "options" ? (
+                <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-primary/20 bg-primary-soft text-primary-soft-foreground">
+                  <Sparkles className="size-5" aria-hidden="true" />
+                </div>
+              ) : (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={goBack}
+                  disabled={isLoading}
+                  aria-label="Back to start options"
+                  className="shrink-0"
+                >
+                  <ArrowLeft className="size-4" aria-hidden="true" />
+                </Button>
+              )}
+              <div className="min-w-0">
+                <DialogTitle>{headerMeta.title}</DialogTitle>
+                <DialogDescription>{headerMeta.subtitle}</DialogDescription>
               </div>
             </div>
+          </DialogHeader>
 
-            {/* Options */}
+          {/* ── VIEW: OPTIONS ───────────────────────────────────────────── */}
+          {view === "options" && (
             <div className="flex flex-col gap-3">
-              {OPTIONS.map(({ id, icon: Icon, title, description, badge, badgeColor, cardStyle, iconStyle }) => (
+              {OPTIONS.map((option) => {
+                const { id, title, description, badge, badgeVariant, iconBg } = option;
+                const OptionIcon = option.icon;
+                return (
                 <button
                   key={id}
+                  type="button"
+                  disabled={isLoading}
                   onClick={() => {
                     if (id === "scratch") handleScratch();
                     else setView(id);
                   }}
-                  className={`flex items-center gap-4 p-4 rounded-lg border-2 text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 w-full ${cardStyle}`}
+                  className="group flex w-full items-center gap-4 rounded-xl border border-border bg-card p-4 text-left shadow-xs transition-all duration-150 motion-reduce:transition-none cursor-pointer hover:border-primary/40 hover:bg-primary-soft/40 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card disabled:pointer-events-none disabled:opacity-50"
                 >
-                  <div className={`w-11 h-11 rounded-xl flex items-center justify-center shadow-sm flex-shrink-0 ${iconStyle}`}>
-                    <Icon size={20} className="text-white" />
+                  <div
+                    className={`flex size-11 shrink-0 items-center justify-center rounded-xl border ${iconBg}`}
+                  >
+                    <OptionIcon className="size-5" aria-hidden="true" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 mb-1 flex-wrap">
-                      <span className="text-sm font-bold text-stone-900">{title}</span>
-                      <span className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full border ${badgeColor}`}>{badge}</span>
+                    <div className="mb-1 flex flex-wrap items-center gap-2">
+                      <span className="font-heading text-sm font-semibold text-foreground">
+                        {title}
+                      </span>
+                      <Badge variant={badgeVariant}>{badge}</Badge>
                     </div>
-                    <p className="text-xs text-stone-500 leading-relaxed">{description}</p>
+                    <p className="text-xs leading-relaxed text-muted-foreground">{description}</p>
                   </div>
-                  <ArrowRight size={15} className="text-stone-300 flex-shrink-0" />
-                </button>
-              ))}
-            </div>
-          </>
-        )}
-
-        {/* ── VIEW: UPLOAD ────────────────────────────────────────────── */}
-        {view === "upload" && (
-          <>
-            <BackHeader onBack={goBack} title="Upload Resume" subtitle="We'll parse your PDF and auto-fill the form" />
-
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".pdf"
-              className="hidden"
-              onChange={handleFileChange}
-            />
-
-            {status === "idle" && (
-              <button
-                onClick={() => fileInputRef.current?.click()}
-                className="w-full mt-2 border-2 border-dashed border-sky-300 bg-sky-50 hover:bg-sky-100 hover:border-sky-400 rounded-2xl p-8 flex flex-col items-center gap-3 transition-all cursor-pointer"
-              >
-                <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-sky-500 to-blue-600 flex items-center justify-center shadow-md">
-                  <Upload size={24} className="text-white" />
-                </div>
-                <div className="text-center">
-                  <p className="text-sm font-bold text-stone-800">Click to upload your PDF</p>
-                  <p className="text-xs text-stone-400 mt-1">PDF files only · Max 10MB</p>
-                </div>
-              </button>
-            )}
-
-            {status === "loading" && (
-              <LoadingState
-                fileName={fileName}
-                message="Reading your resume with AI…"
-                color="text-sky-600"
-              />
-            )}
-
-            {status === "error" && (
-              <ErrorState
-                message={errorMsg}
-                onRetry={() => { reset(); fileInputRef.current?.click(); }}
-                retryLabel="Try another file"
-              />
-            )}
-
-            {status === "success" && parsedData && (
-              <SuccessState
-                title="Resume parsed successfully!"
-                subtitle={`We extracted your info from "${fileName}"`}
-                preview={parsedData}
-                onConfirm={applyUploadedResume}
-                confirmLabel="Fill my resume with this data"
-                confirmStyle="bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-600 hover:to-blue-700"
-                onRetry={() => { reset(); fileInputRef.current?.click(); }}
-                retryLabel="Upload a different file"
-              />
-            )}
-          </>
-        )}
-
-        {/* ── VIEW: LINKEDIN ───────────────────────────────────────────── */}
-        {view === "linkedin" && (
-          <>
-            <BackHeader onBack={goBack} title="Import from LinkedIn" subtitle="Paste your public LinkedIn profile URL" />
-
-            {status === "idle" && (
-              <div className="mt-2 space-y-4">
-                <div className="relative">
-                  <div className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded bg-[#0077b5] flex items-center justify-center">
-                    <Linkedin size={12} className="text-white" />
-                  </div>
-                  <input
-                    type="url"
-                    value={linkedinUrl}
-                    onChange={(e) => { setLinkedinUrl(e.target.value); setErrorMsg(""); }}
-                    onKeyDown={(e) => e.key === "Enter" && handleLinkedinSubmit()}
-                    placeholder="https://linkedin.com/in/your-name"
-                    className="w-full pl-11 pr-4 py-3 rounded-xl border-2 border-stone-200 focus:border-blue-400 focus:outline-none text-sm text-stone-800 placeholder:text-stone-300 transition-colors"
+                  <ArrowRight
+                    className="size-4 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none group-hover:translate-x-0.5 group-hover:text-primary"
+                    aria-hidden="true"
                   />
-                </div>
-                {errorMsg && (
-                  <p className="text-xs text-red-500 flex items-center gap-1.5">
-                    <AlertCircle size={13} /> {errorMsg}
-                  </p>
-                )}
-                <div className="bg-blue-50 border border-blue-100 rounded-xl p-3">
-                  <p className="text-xs text-blue-700 font-semibold mb-1">📌 How to find your LinkedIn URL</p>
-                  <p className="text-xs text-blue-600 leading-relaxed">
-                    Go to your LinkedIn profile → click "More" → "Copy profile URL". Make sure your profile is set to public.
-                  </p>
-                </div>
-                <button
-                  onClick={handleLinkedinSubmit}
-                  className="w-full py-3 rounded-xl bg-[#0077b5] hover:bg-[#005885] text-white text-sm font-bold transition-colors flex items-center justify-center gap-2"
-                >
-                  <Linkedin size={15} /> Import my LinkedIn profile
                 </button>
-              </div>
-            )}
+                );
+              })}
+            </div>
+          )}
 
-            {status === "loading" && (
-              <LoadingState
-                message="Fetching and parsing your LinkedIn profile…"
-                color="text-blue-700"
-              />
-            )}
+          {/* ── VIEW: UPLOAD ────────────────────────────────────────────── */}
+          {view === "upload" && (
+            <>
+              {status === "idle" && (
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={isLoading}
+                  className="flex w-full flex-col items-center gap-3 rounded-xl border-2 border-dashed border-border bg-secondary/40 p-8 text-center transition-colors duration-150 motion-reduce:transition-none cursor-pointer hover:border-primary/50 hover:bg-primary-soft/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card disabled:pointer-events-none disabled:opacity-50"
+                >
+                  <div className="flex size-14 items-center justify-center rounded-xl border border-primary/20 bg-primary-soft text-primary-soft-foreground">
+                    <Upload className="size-6" aria-hidden="true" />
+                  </div>
+                  <div>
+                    <p className="font-heading text-sm font-semibold text-foreground">
+                      Click to upload your PDF
+                    </p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      PDF files only · Max 10MB
+                    </p>
+                  </div>
+                </button>
+              )}
 
-            {status === "error" && (
-              <ErrorState
-                message={errorMsg}
-                onRetry={() => reset()}
-                retryLabel="Try again"
-                secondaryAction={() => { reset(); setView("upload"); }}
-                secondaryLabel="Upload PDF instead"
-              />
-            )}
+              {status === "loading" && (
+                <LoadingState
+                  fileName={fileName}
+                  message="Reading your resume with AI…"
+                />
+              )}
 
-            {status === "success" && parsedData && (
-              <SuccessState
-                title="LinkedIn profile imported!"
-                subtitle="We extracted your work history and details"
-                preview={parsedData}
-                onConfirm={applyLinkedinData}
-                confirmLabel="Fill my resume with this data"
-                confirmStyle="bg-[#0077b5] hover:bg-[#005885]"
-                onRetry={() => reset()}
-                retryLabel="Try a different URL"
-              />
-            )}
-          </>
-        )}
-      </div>
+              {status === "error" && (
+                <ErrorState
+                  message={errorMsg}
+                  onRetry={() => {
+                    reset();
+                    fileInputRef.current?.click();
+                  }}
+                  retryLabel="Try another file"
+                />
+              )}
+
+              {status === "success" && parsedData && (
+                <SuccessState
+                  title="Resume parsed successfully!"
+                  subtitle={`We extracted your info from "${fileName}"`}
+                  preview={parsedData}
+                  onConfirm={applyUploadedResume}
+                  confirmLabel="Fill my resume with this data"
+                  onRetry={() => {
+                    reset();
+                    fileInputRef.current?.click();
+                  }}
+                  retryLabel="Upload a different file"
+                />
+              )}
+            </>
+          )}
+
+          {/* ── VIEW: LINKEDIN ───────────────────────────────────────────── */}
+          {view === "linkedin" && (
+            <>
+              {status === "idle" && (
+                <div className="space-y-4">
+                  <div className="space-y-2">
+                    <Label htmlFor={linkedinInputId}>LinkedIn profile URL</Label>
+                    <div className="relative">
+                      <div className="pointer-events-none absolute top-1/2 left-3 flex size-5 -translate-y-1/2 items-center justify-center rounded bg-info text-info-foreground">
+                        <Linkedin className="size-3" aria-hidden="true" />
+                      </div>
+                      <Input
+                        id={linkedinInputId}
+                        type="url"
+                        value={linkedinUrl}
+                        onChange={(e) => {
+                          setLinkedinUrl(e.target.value);
+                          setErrorMsg("");
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            handleLinkedinSubmit();
+                          }
+                        }}
+                        disabled={isLoading}
+                        placeholder="https://linkedin.com/in/your-name"
+                        className="pl-10"
+                      />
+                    </div>
+                  </div>
+
+                  {errorMsg && (
+                    <div
+                      role="alert"
+                      className="flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive-soft px-3 py-2 text-xs text-destructive-soft-foreground"
+                    >
+                      <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
+                      <span>{errorMsg}</span>
+                    </div>
+                  )}
+
+                  <div className="flex items-start gap-2.5 rounded-lg border border-info/25 bg-info-soft p-3 text-xs text-info-soft-foreground">
+                    <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                    <div>
+                      <p className="font-semibold">How to find your LinkedIn URL</p>
+                      <p className="mt-0.5 leading-relaxed">
+                        Go to your LinkedIn profile → click &quot;More&quot; → &quot;Copy profile URL&quot;. Make sure your profile is set to public.
+                      </p>
+                    </div>
+                  </div>
+
+                  <DialogFooter>
+                    <Button
+                      variant="default"
+                      size="lg"
+                      onClick={handleLinkedinSubmit}
+                      disabled={isLoading}
+                      className="w-full"
+                    >
+                      <Linkedin className="size-4" aria-hidden="true" />
+                      Import my LinkedIn profile
+                    </Button>
+                  </DialogFooter>
+                </div>
+              )}
+
+              {status === "loading" && (
+                <LoadingState message="Fetching and parsing your LinkedIn profile…" />
+              )}
+
+              {status === "error" && (
+                <ErrorState
+                  message={errorMsg}
+                  onRetry={() => reset()}
+                  retryLabel="Try again"
+                  secondaryAction={() => {
+                    reset();
+                    setView("upload");
+                  }}
+                  secondaryLabel="Upload PDF instead"
+                />
+              )}
+
+              {status === "success" && parsedData && (
+                <SuccessState
+                  title="LinkedIn profile imported!"
+                  subtitle="We extracted your work history and details"
+                  preview={parsedData}
+                  onConfirm={applyLinkedinData}
+                  confirmLabel="Fill my resume with this data"
+                  onRetry={() => reset()}
+                  retryLabel="Try a different URL"
+                />
+              )}
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </>
   );
 }
 
 // ─── Sub-components ────────────────────────────────────────────────────────────
 
-function BackHeader({ onBack, title, subtitle }) {
+function LoadingState({ fileName, message }) {
   return (
-    <div className="flex items-center gap-3 mb-6">
-      <button
-        onClick={onBack}
-        className="w-8 h-8 rounded-full bg-stone-100 hover:bg-stone-200 flex items-center justify-center text-stone-500 hover:text-stone-800 transition-colors flex-shrink-0"
-      >
-        <ArrowLeft size={15} />
-      </button>
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex flex-col items-center gap-4 py-8 text-center"
+    >
+      <div className="flex size-14 items-center justify-center rounded-full border border-primary/20 bg-primary-soft">
+        <Loader2
+          className="size-6 text-primary animate-spin motion-reduce:animate-none"
+          aria-hidden="true"
+        />
+      </div>
       <div>
-        <h2 className="text-lg font-extrabold text-stone-900 tracking-tight">{title}</h2>
-        <p className="text-xs text-stone-500">{subtitle}</p>
+        <p className="font-heading text-sm font-semibold text-foreground">{message}</p>
+        {fileName && <p className="mt-1 text-xs text-muted-foreground">{fileName}</p>}
       </div>
-    </div>
-  );
-}
-
-function LoadingState({ fileName, message, color }) {
-  return (
-    <div className="flex flex-col items-center gap-4 py-10">
-      <Loader2 size={36} className={`animate-spin ${color}`} />
-      <div className="text-center">
-        <p className="text-sm font-semibold text-stone-700">{message}</p>
-        {fileName && <p className="text-xs text-stone-400 mt-1">{fileName}</p>}
-      </div>
-      <div className="w-full bg-stone-100 rounded-full h-1.5 overflow-hidden">
-        <div className={`h-full rounded-full animate-pulse ${color.replace("text-", "bg-")}`} style={{ width: "60%" }} />
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+        <div
+          className="h-full rounded-full bg-primary animate-pulse motion-reduce:animate-none"
+          style={{ width: "60%" }}
+        />
       </div>
     </div>
   );
@@ -455,97 +625,100 @@ function LoadingState({ fileName, message, color }) {
 
 function ErrorState({ message, onRetry, retryLabel, secondaryAction, secondaryLabel }) {
   return (
-    <div className="flex flex-col items-center gap-4 py-8">
-      <div className="w-14 h-14 rounded-2xl bg-red-50 border-2 border-red-100 flex items-center justify-center">
-        <AlertCircle size={28} className="text-red-500" />
+    <div role="alert" className="flex flex-col items-center gap-4 py-6 text-center">
+      <div className="flex size-12 items-center justify-center rounded-xl border border-destructive/25 bg-destructive-soft text-destructive-soft-foreground">
+        <AlertCircle className="size-6" aria-hidden="true" />
       </div>
-      <div className="text-center">
-        <p className="text-sm font-bold text-stone-800">Something went wrong</p>
-        <p className="text-xs text-stone-500 mt-1 max-w-[320px] leading-relaxed">{message}</p>
+      <div>
+        <p className="font-heading text-sm font-semibold text-foreground">Something went wrong</p>
+        <p className="mt-1 max-w-xs text-xs leading-relaxed text-muted-foreground">{message}</p>
       </div>
-      <div className="flex flex-wrap items-center justify-center gap-2">
-        {secondaryAction && secondaryLabel && (
-          <button
-            onClick={secondaryAction}
-            className="px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-sm font-semibold transition-colors"
-          >
-            {secondaryLabel}
-          </button>
-        )}
-        <button
-          onClick={onRetry}
-          className="px-5 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-sm font-semibold transition-colors"
-        >
+      <DialogFooter className="w-full justify-center sm:justify-center">
+        <Button variant="outline" onClick={onRetry}>
           {retryLabel}
-        </button>
-      </div>
+        </Button>
+        {secondaryAction && secondaryLabel && (
+          <Button variant="default" onClick={secondaryAction}>
+            {secondaryLabel}
+          </Button>
+        )}
+      </DialogFooter>
     </div>
   );
 }
 
-function SuccessState({ title, subtitle, preview, onConfirm, confirmLabel, confirmStyle, onRetry, retryLabel }) {
+function SuccessState({ title, subtitle, preview, onConfirm, confirmLabel, onRetry, retryLabel }) {
   const name = [preview.firstName, preview.lastName].filter(Boolean).join(" ");
   const expCount = (preview.experience || []).length;
   const eduCount = (preview.education || []).length;
   const skillCount = (preview.skills || []).length;
 
   return (
-    <div className="flex flex-col gap-4 mt-2">
-      {/* Success banner */}
-      <div className="flex items-center gap-3 p-3.5 rounded-lg bg-green-50 border border-green-200">
-        <CheckCircle size={20} className="text-green-600 flex-shrink-0" />
-        <div>
-          <p className="text-sm font-bold text-green-800">{title}</p>
-          <p className="text-xs text-green-600">{subtitle}</p>
+    <div className="flex flex-col gap-4">
+      <div
+        role="status"
+        className="flex items-start gap-3 rounded-lg border border-success/25 bg-success-soft p-3.5 text-success-soft-foreground"
+      >
+        <CheckCircle className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
+        <div className="min-w-0">
+          <p className="font-heading text-sm font-semibold">{title}</p>
+          <p className="mt-0.5 text-xs">{subtitle}</p>
         </div>
       </div>
 
-      {/* Preview chips */}
-      <div className="bg-stone-50 rounded-lg p-4 space-y-3">
+      <div className="space-y-2.5 rounded-lg border border-border bg-secondary/40 p-4">
         {name && (
           <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-stone-500 uppercase tracking-wide w-20">Name</span>
-            <span className="text-sm font-semibold text-stone-800">{name}</span>
+            <span className="w-16 shrink-0 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Name
+            </span>
+            <span className="text-sm font-semibold text-foreground">{name}</span>
           </div>
         )}
         {preview.email && (
           <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-stone-500 uppercase tracking-wide w-20">Email</span>
-            <span className="text-sm text-stone-700 truncate">{preview.email}</span>
+            <span className="w-16 shrink-0 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Email
+            </span>
+            <span className="truncate text-sm text-foreground-secondary">{preview.email}</span>
           </div>
         )}
         {preview.role && (
           <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-stone-500 uppercase tracking-wide w-20">Role</span>
-            <span className="text-sm text-stone-700">{preview.role}</span>
+            <span className="w-16 shrink-0 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Role
+            </span>
+            <span className="text-sm text-foreground-secondary">{preview.role}</span>
           </div>
         )}
-        <div className="flex gap-2 pt-1 flex-wrap">
-          {expCount > 0 && <Chip label={`${expCount} experience${expCount !== 1 ? "s" : ""}`} color="bg-orange-100 text-orange-700" />}
-          {eduCount > 0 && <Chip label={`${eduCount} education${eduCount !== 1 ? "s" : ""}`} color="bg-blue-100 text-blue-700" />}
-          {skillCount > 0 && <Chip label={`${skillCount} skill${skillCount !== 1 ? "s" : ""}`} color="bg-green-100 text-green-700" />}
+        <div className="flex flex-wrap gap-2 pt-1">
+          {expCount > 0 && (
+            <Badge variant="accent">
+              {expCount} experience{expCount !== 1 ? "s" : ""}
+            </Badge>
+          )}
+          {eduCount > 0 && (
+            <Badge variant="info">
+              {eduCount} education{eduCount !== 1 ? "s" : ""}
+            </Badge>
+          )}
+          {skillCount > 0 && (
+            <Badge variant="success">
+              {skillCount} skill{skillCount !== 1 ? "s" : ""}
+            </Badge>
+          )}
         </div>
       </div>
 
-      {/* Actions */}
-      <button
-        onClick={onConfirm}
-        className={`w-full py-3 rounded-xl text-white text-sm font-bold transition-all hover:-translate-y-0.5 hover:shadow-md ${confirmStyle}`}
-      >
-        {confirmLabel} →
-      </button>
-      <button
-        onClick={onRetry}
-        className="w-full py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-600 text-sm font-medium transition-colors"
-      >
-        {retryLabel}
-      </button>
+      <DialogFooter className="flex-col gap-2 sm:flex-col">
+        <Button variant="default" size="lg" onClick={onConfirm} className="w-full">
+          {confirmLabel}
+          <ArrowRight className="size-4" aria-hidden="true" />
+        </Button>
+        <Button variant="outline" onClick={onRetry} className="w-full">
+          {retryLabel}
+        </Button>
+      </DialogFooter>
     </div>
-  );
-}
-
-function Chip({ label, color }) {
-  return (
-    <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${color}`}>{label}</span>
   );
 }

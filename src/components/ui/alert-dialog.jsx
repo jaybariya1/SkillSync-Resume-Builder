@@ -19,7 +19,9 @@ function AlertDialog({
   const open = isControlled ? Boolean(controlledOpen) : uncontrolledOpen;
 
   const onOpenChangeRef = React.useRef(onOpenChange);
-  onOpenChangeRef.current = onOpenChange;
+  React.useLayoutEffect(() => {
+    onOpenChangeRef.current = onOpenChange;
+  }, [onOpenChange]);
 
   const handleOpenChange = React.useCallback(
     (nextOpen) => {
@@ -171,18 +173,27 @@ function AlertDialogAction({
   preventClose = false,
   disabled,
   onClick,
+  onKeyDown,
+  tabIndex,
   children,
   asChild = false,
   ...props
 }) {
   const ctx = React.useContext(AlertDialogControlContext);
   const [internalPending, setInternalPending] = React.useState(false);
+  const pendingRef = React.useRef(false);
   const mountedRef = React.useRef(true);
+  const preventCloseRef = React.useRef(preventClose);
+
+  React.useLayoutEffect(() => {
+    preventCloseRef.current = preventClose;
+  }, [preventClose]);
 
   React.useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      pendingRef.current = false;
     };
   }, []);
 
@@ -190,12 +201,13 @@ function AlertDialogAction({
   const isDisabled = Boolean(disabled || isPending);
 
   const handleClick = (event) => {
-    if (isDisabled) {
+    if (isDisabled || pendingRef.current) {
       event.preventDefault();
+      event.stopPropagation();
       return;
     }
 
-    if (preventClose) {
+    if (preventCloseRef.current) {
       event.preventDefault();
     }
 
@@ -205,17 +217,20 @@ function AlertDialogAction({
     if (result && typeof result.then === "function") {
       // Keep dialog open until the async action resolves successfully
       event.preventDefault();
+      pendingRef.current = true;
       setInternalPending(true);
       result
         .then((resolvedValue) => {
+          pendingRef.current = false;
           if (!mountedRef.current) return;
           setInternalPending(false);
-          if (!preventClose && resolvedValue !== false) {
+          if (!preventCloseRef.current && resolvedValue !== false) {
             ctx?.requestClose();
           }
         })
         .catch(() => {
           // Stay open on failure so the caller can show an error and allow retry
+          pendingRef.current = false;
           if (mountedRef.current) {
             setInternalPending(false);
           }
@@ -223,20 +238,72 @@ function AlertDialogAction({
     }
   };
 
+  const handleKeyDown = (event) => {
+    if ((isDisabled || pendingRef.current) && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    onKeyDown?.(event);
+  };
+
+  let slotChildren = children;
+  if (asChild && React.isValidElement(children)) {
+    const childOverrides = {};
+    if (isDisabled) {
+      childOverrides.tabIndex = -1;
+      childOverrides["aria-disabled"] = true;
+      childOverrides.onClick = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      };
+      childOverrides.onKeyDown = (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        children.props?.onKeyDown?.(event);
+      };
+    }
+    if (isPending) {
+      childOverrides["aria-busy"] = true;
+    }
+
+    if (isPending && children.props?.children !== undefined) {
+      slotChildren = React.cloneElement(
+        children,
+        childOverrides,
+        <>
+          <Loader2
+            className="size-4 animate-spin motion-reduce:animate-none"
+            aria-hidden="true"
+          />
+          {children.props.children}
+        </>
+      );
+    } else if (Object.keys(childOverrides).length > 0) {
+      slotChildren = React.cloneElement(children, childOverrides);
+    }
+  }
+
   return (
     <AlertDialogPrimitive.Action
       data-slot="alert-dialog-action"
       data-loading={isPending ? "true" : undefined}
+      data-disabled={isDisabled ? "true" : undefined}
       aria-busy={isPending || undefined}
       disabled={!asChild ? isDisabled : undefined}
       aria-disabled={asChild && isDisabled ? true : undefined}
+      tabIndex={asChild && isDisabled ? -1 : tabIndex}
       asChild={asChild}
       onClick={handleClick}
+      onKeyDown={handleKeyDown}
       className={cn(buttonVariants({ variant }), className)}
       {...props}
     >
       {asChild ? (
-        children
+        slotChildren
       ) : (
         <>
           {isPending && (

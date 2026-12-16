@@ -53,6 +53,7 @@ import {
 } from "../services/skillGapAnalyzer";
 import App from "../App.jsx";
 import Dashboard from "../pages/Dashboard.jsx";
+import { ToastProvider } from "../components/ui/toast.jsx";
 import { ResumeInfoProvider } from "../context/ResumeInfoContext.jsx";
 import ResumeEditor from "../components/resume/ResumeEditor.jsx";
 
@@ -212,11 +213,13 @@ describe("Dashboard CRUD — duplication preserves customizations & deletion wor
     });
 
     render(
-      <MemoryRouter initialEntries={["/dashboard"]}>
-        <Routes>
-          <Route path="/dashboard" element={<Dashboard />} />
-        </Routes>
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={["/dashboard"]}>
+          <Routes>
+            <Route path="/dashboard" element={<Dashboard />} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
     );
 
     await waitFor(() => expect(screen.getByText("Staff Resume")).toBeTruthy());
@@ -287,11 +290,13 @@ describe("Dashboard CRUD — duplication preserves customizations & deletion wor
     });
 
     render(
-      <MemoryRouter initialEntries={["/dashboard"]}>
-        <Routes>
-          <Route path="/dashboard" element={<Dashboard />} />
-        </Routes>
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={["/dashboard"]}>
+          <Routes>
+            <Route path="/dashboard" element={<Dashboard />} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
     );
 
     await waitFor(() => expect(screen.getByText("Legacy Resume")).toBeTruthy());

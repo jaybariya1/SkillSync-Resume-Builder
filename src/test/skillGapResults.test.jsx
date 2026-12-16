@@ -55,6 +55,7 @@ vi.mock("../services/resumeApi", () => ({
 
 import Dashboard from "../pages/Dashboard.jsx";
 import SkillGapDetail from "../pages/SkillGapDetail.jsx";
+import { ToastProvider } from "../components/ui/toast.jsx";
 
 const SAMPLE_ANALYSIS = {
   id: "sg-1",
@@ -194,11 +195,13 @@ describe("Shared Skill Gap components", () => {
     mockLoadAnalysisById.mockResolvedValueOnce(SAMPLE_ANALYSIS);
 
     render(
-      <MemoryRouter initialEntries={["/skill-gap/sg-1"]}>
-        <Routes>
-          <Route path="/skill-gap/:id" element={<SkillGapDetail />} />
-        </Routes>
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={["/skill-gap/sg-1"]}>
+          <Routes>
+            <Route path="/skill-gap/:id" element={<SkillGapDetail />} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
     );
 
     await waitFor(() => {
@@ -241,13 +244,15 @@ describe("Dashboard filters, History scroll, Open & Export, and sign-out", () =>
     mockListResumes.mockResolvedValue(RESUMES);
 
     render(
-      <MemoryRouter initialEntries={["/dashboard"]}>
-        <Routes>
-          <Route path="/dashboard" element={<Dashboard />} />
-          <Route path="/resume/:id" element={<div>Resume Editor Route</div>} />
-          <Route path="/" element={<div>Home Route</div>} />
-        </Routes>
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={["/dashboard"]}>
+          <Routes>
+            <Route path="/dashboard" element={<Dashboard />} />
+            <Route path="/resume/:id" element={<div>Resume Editor Route</div>} />
+            <Route path="/" element={<div>Home Route</div>} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
     );
 
     await waitFor(() => {
@@ -286,12 +291,14 @@ describe("Dashboard filters, History scroll, Open & Export, and sign-out", () =>
     mockListResumes.mockResolvedValueOnce([RESUMES[0]]);
 
     render(
-      <MemoryRouter initialEntries={["/dashboard"]}>
-        <Routes>
-          <Route path="/dashboard" element={<Dashboard />} />
-          <Route path="/resume/:id" element={<div>Resume Editor Route</div>} />
-        </Routes>
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={["/dashboard"]}>
+          <Routes>
+            <Route path="/dashboard" element={<Dashboard />} />
+            <Route path="/resume/:id" element={<div>Resume Editor Route</div>} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
     );
 
     await waitFor(() => {

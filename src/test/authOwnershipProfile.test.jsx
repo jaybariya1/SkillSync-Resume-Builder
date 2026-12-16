@@ -59,6 +59,7 @@ import { AuthProvider, useAuth } from "../context/AuthContext.jsx";
 import ProtectedRoute from "../routes/ProtectedRoute.jsx";
 import { ResumeInfoContext, ResumeInfoProvider } from "../context/ResumeInfoContext.jsx";
 import SkillGapDetail from "../pages/SkillGapDetail.jsx";
+import { ToastProvider } from "../components/ui/toast.jsx";
 import { useUser } from "../hooks/useUser.js";
 
 function makeProfileChain(profileData = null, error = null) {
@@ -340,12 +341,14 @@ describe("SkillGapDetail.jsx — Express API load, delete, and not-found handlin
     mockSkillGapApi.deleteSkillGapAnalysis.mockResolvedValueOnce({ id: "sg-7", deleted: true });
 
     render(
-      <MemoryRouter initialEntries={["/skill-gap/sg-7"]}>
-        <Routes>
-          <Route path="/skill-gap/:id" element={<SkillGapDetail />} />
-          <Route path="/dashboard" element={<div>Dashboard After Delete</div>} />
-        </Routes>
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={["/skill-gap/sg-7"]}>
+          <Routes>
+            <Route path="/skill-gap/:id" element={<SkillGapDetail />} />
+            <Route path="/dashboard" element={<div>Dashboard After Delete</div>} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
     );
 
     await waitFor(() => {
@@ -367,11 +370,13 @@ describe("SkillGapDetail.jsx — Express API load, delete, and not-found handlin
     mockSkillGapApi.loadSkillGapAnalysisById.mockRejectedValueOnce(new Error("Skill gap analysis not found"));
 
     render(
-      <MemoryRouter initialEntries={["/skill-gap/other-users-id"]}>
-        <Routes>
-          <Route path="/skill-gap/:id" element={<SkillGapDetail />} />
-        </Routes>
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={["/skill-gap/other-users-id"]}>
+          <Routes>
+            <Route path="/skill-gap/:id" element={<SkillGapDetail />} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
     );
 
     await waitFor(() => {

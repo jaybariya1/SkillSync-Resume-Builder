@@ -210,6 +210,7 @@ function ToastProvider({ children }) {
   const [toasts, setToasts] = React.useState([]);
   const toastsRef = React.useRef([]);
   const timersRef = React.useRef(new Map());
+  const pausedIdsRef = React.useRef(new Set());
   const seqRef = React.useRef(0);
   const mountedRef = React.useRef(true);
 
@@ -224,6 +225,7 @@ function ToastProvider({ children }) {
   const dismiss = React.useCallback(
     (id) => {
       clearTimer(id);
+      pausedIdsRef.current.delete(id);
       const next = toastsRef.current.filter((item) => item.id !== id);
       if (next.length !== toastsRef.current.length) {
         toastsRef.current = next;
@@ -240,6 +242,7 @@ function ToastProvider({ children }) {
       if (entry?.timerId) clearTimeout(entry.timerId);
     });
     timersRef.current.clear();
+    pausedIdsRef.current.clear();
     if (toastsRef.current.length > 0) {
       toastsRef.current = [];
       if (mountedRef.current) {
@@ -253,9 +256,20 @@ function ToastProvider({ children }) {
       clearTimer(id);
       if (!(durationMs > 0)) return;
 
+      if (pausedIdsRef.current.has(id)) {
+        timersRef.current.set(id, {
+          timerId: null,
+          remainingMs: durationMs,
+          startedAt: Date.now(),
+          paused: true,
+        });
+        return;
+      }
+
       const startedAt = Date.now();
       const timerId = setTimeout(() => {
         timersRef.current.delete(id);
+        pausedIdsRef.current.delete(id);
         const next = toastsRef.current.filter((item) => item.id !== id);
         toastsRef.current = next;
         if (mountedRef.current) {
@@ -274,6 +288,7 @@ function ToastProvider({ children }) {
   );
 
   const pauseTimer = React.useCallback((id) => {
+    pausedIdsRef.current.add(id);
     const entry = timersRef.current.get(id);
     if (!entry || entry.paused) return;
     if (entry.timerId) {
@@ -291,6 +306,7 @@ function ToastProvider({ children }) {
 
   const resumeTimer = React.useCallback(
     (id) => {
+      pausedIdsRef.current.delete(id);
       const entry = timersRef.current.get(id);
       if (!entry || !entry.paused) return;
       if (entry.remainingMs <= 0) {
@@ -339,6 +355,7 @@ function ToastProvider({ children }) {
       while (next.length > MAX_TOASTS) {
         const evicted = next.shift();
         clearTimer(evicted.id);
+        pausedIdsRef.current.delete(evicted.id);
       }
 
       toastsRef.current = next;
@@ -355,12 +372,14 @@ function ToastProvider({ children }) {
   React.useEffect(() => {
     mountedRef.current = true;
     const timers = timersRef.current;
+    const pausedIds = pausedIdsRef.current;
     return () => {
       mountedRef.current = false;
       timers.forEach((entry) => {
         if (entry?.timerId) clearTimeout(entry.timerId);
       });
       timers.clear();
+      pausedIds.clear();
     };
   }, []);
 

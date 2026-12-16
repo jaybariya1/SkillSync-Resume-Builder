@@ -1,6 +1,16 @@
-import React, { useState, useEffect, useRef } from "react";
-import { Sparkles, RefreshCw, Wand2, X, ChevronRight, Check, Lightbulb } from "lucide-react";
+import React, { useState, useEffect, useRef, useId } from "react";
+import { Sparkles, RefreshCw, Wand2, ChevronRight, Check, Lightbulb, AlertCircle } from "lucide-react";
 import { Button } from "../ui/button";
+import { Label } from "../ui/label";
+import { Textarea } from "../ui/textarea";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "../ui/dialog";
 import { sanitizeHtml } from "../../lib/sanitizeHtml";
 
 /**
@@ -35,10 +45,27 @@ export default function AIAssistModal({
   const [result, setResult] = useState("");
   const [refinePrompt, setRefinePrompt] = useState("");
   const [error, setError] = useState("");
+
   const promptRef = useRef(null);
   const refineRef = useRef(null);
+  const previouslyFocusedRef = useRef(null);
+  const isGeneratingRef = useRef(false);
+  const requestSeqRef = useRef(0);
+  const mountedRef = useRef(true);
 
-  // Reset every time modal opens
+  const promptId = useId();
+  const refineId = useId();
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      isGeneratingRef.current = false;
+      requestSeqRef.current += 1;
+    };
+  }, []);
+
+  // Reset state whenever modal opens or closes
   useEffect(() => {
     if (isOpen) {
       setPhase("prompt");
@@ -47,214 +74,282 @@ export default function AIAssistModal({
       setResult("");
       setRefinePrompt("");
       setError("");
-      setTimeout(() => promptRef.current?.focus(), 80);
+      isGeneratingRef.current = false;
+    } else {
+      isGeneratingRef.current = false;
+      requestSeqRef.current += 1;
     }
   }, [isOpen]);
 
-  // Focus refine input when result phase starts
+  // Move focus to refine input when result phase starts
   useEffect(() => {
-    if (phase === "result") {
-      setTimeout(() => refineRef.current?.focus(), 80);
+    if (isOpen && phase === "result") {
+      refineRef.current?.focus();
     }
-  }, [phase]);
+  }, [isOpen, phase]);
 
-  if (!isOpen) return null;
+  const isLoading = phase === "loading";
+
+  const handleOpenChange = (nextOpen) => {
+    if (!nextOpen) {
+      // Do not allow unintended Escape or overlay clicks to corrupt an active generation
+      if (isLoading || isGeneratingRef.current) return;
+      onClose?.();
+    }
+  };
 
   const runGeneration = async (currentMode, extraPrompt) => {
+    if (disabled || isGeneratingRef.current) return;
+
+    isGeneratingRef.current = true;
+    const seq = ++requestSeqRef.current;
     setError("");
     setPhase("loading");
+
     try {
       const combined = [userPrompt, extraPrompt].filter(Boolean).join(". ");
       const generated = await onGenerate(combined, currentMode);
+      if (!mountedRef.current || seq !== requestSeqRef.current) return;
       setResult(generated || "");
       setPhase("result");
     } catch (err) {
-      setError(err.message || "Generation failed. Please try again.");
+      if (!mountedRef.current || seq !== requestSeqRef.current) return;
+      setError(err?.message || "Generation failed. Please try again.");
       setPhase("prompt");
+    } finally {
+      if (seq === requestSeqRef.current) {
+        isGeneratingRef.current = false;
+      }
     }
   };
 
-  const handleGenerate = () => runGeneration("generate", "");
-  const handleImprove = () => { setMode("improve"); runGeneration("improve", ""); };
-  const handleRegenerate = () => runGeneration(mode, refinePrompt);
+  const handleGenerate = () => {
+    setMode("generate");
+    runGeneration("generate", "");
+  };
+
+  const handleImprove = () => {
+    setMode("improve");
+    runGeneration("improve", "");
+  };
+
+  const handleRegenerate = () => {
+    runGeneration(mode, refinePrompt);
+  };
 
   const handleApply = () => {
+    if (isLoading || isGeneratingRef.current) return;
     onApply(result);
-    onClose();
+    onClose?.();
   };
 
-  const handleKeyDown = (e) => {
-    if (e.key === "Escape") onClose();
+  const handleOpenAutoFocus = (event) => {
+    if (typeof document !== "undefined" && document.activeElement instanceof HTMLElement) {
+      previouslyFocusedRef.current = document.activeElement;
+    }
+    if (!disabled && promptRef.current) {
+      event.preventDefault();
+      promptRef.current.focus();
+    }
   };
 
-  // ── OVERLAY ──────────────────────────────────────────────────────────────
+  const handleCloseAutoFocus = (event) => {
+    const target = previouslyFocusedRef.current;
+    if (target && target.isConnected && typeof target.focus === "function") {
+      event.preventDefault();
+      target.focus({ preventScroll: true });
+      previouslyFocusedRef.current = null;
+    }
+  };
+
   return (
-    <div
-      className="fixed inset-0 z-[200] flex items-center justify-center p-4"
-      onKeyDown={handleKeyDown}
-    >
-      {/* Backdrop */}
-      <div
-        className="absolute inset-0 bg-black/40 backdrop-blur-[2px]"
-        onClick={onClose}
-      />
-
-      {/* Modal card */}
-      <div className="relative z-10 w-full max-w-md bg-white rounded-2xl shadow-2xl border border-orange-100 overflow-hidden">
-
-        {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 bg-gradient-to-r from-orange-500 to-red-500">
-          <div className="flex items-center gap-2.5">
-            <div className="w-7 h-7 rounded-lg bg-white/20 flex items-center justify-center">
-              <Sparkles size={14} className="text-white" />
+    <Dialog open={Boolean(isOpen)} onOpenChange={handleOpenChange}>
+      <DialogContent
+        showCloseButton={!isLoading}
+        closeOnEscape={!isLoading}
+        closeOnOverlayClick={!isLoading}
+        onOpenAutoFocus={handleOpenAutoFocus}
+        onCloseAutoFocus={handleCloseAutoFocus}
+        className="max-w-lg gap-5"
+      >
+        <DialogHeader className="border-b border-border pb-4">
+          <div className="flex items-center gap-3">
+            <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-primary/20 bg-primary-soft text-primary-soft-foreground">
+              <Sparkles className="size-4" aria-hidden="true" />
             </div>
-            <div>
-              <p className="text-white font-semibold text-sm leading-tight">AI Assistant</p>
-              {contextHint && (
-                <p className="text-white/70 text-[11px] leading-tight truncate max-w-[260px]">{contextHint}</p>
-              )}
+            <div className="min-w-0">
+              <DialogTitle>AI Assistant</DialogTitle>
+              <DialogDescription className="truncate">
+                {contextHint || `Generate or refine your ${contextLabel.toLowerCase()}.`}
+              </DialogDescription>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="w-7 h-7 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center transition-colors"
-          >
-            <X size={14} className="text-white" />
-          </button>
-        </div>
+        </DialogHeader>
 
         {/* ── PHASE: LOADING ── */}
         {phase === "loading" && (
-          <div className="px-5 py-10 flex flex-col items-center gap-4">
-            <div className="w-14 h-14 rounded-full bg-gradient-to-br from-orange-100 to-red-100 flex items-center justify-center">
-              <RefreshCw size={22} className="text-orange-500 animate-spin" />
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex flex-col items-center gap-4 py-8 text-center"
+          >
+            <div className="flex size-14 items-center justify-center rounded-full border border-primary/20 bg-primary-soft">
+              <RefreshCw
+                className="size-6 text-primary animate-spin motion-reduce:animate-none"
+                aria-hidden="true"
+              />
             </div>
-            <div className="text-center">
-              <p className="font-semibold text-stone-800 text-sm">
+            <div>
+              <p className="font-heading text-sm font-semibold text-foreground">
                 {mode === "improve" ? "Improving your content…" : "Generating content…"}
               </p>
-              <p className="text-xs text-stone-400 mt-1">This usually takes a few seconds</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                This usually takes a few seconds
+              </p>
             </div>
           </div>
         )}
 
         {/* ── PHASE: PROMPT ── */}
         {phase === "prompt" && (
-          <div className="px-5 py-5 space-y-4">
-            {/* Disabled hint */}
+          <div className="space-y-4">
             {disabled && disabledHint && (
-              <div className="flex items-start gap-2 p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-700">
-                <Lightbulb size={13} className="mt-0.5 flex-shrink-0" />
-                {disabledHint}
+              <div
+                role="status"
+                className="flex items-start gap-2.5 rounded-lg border border-warning/30 bg-warning-soft px-3.5 py-2.5 text-xs text-warning-soft-foreground"
+              >
+                <Lightbulb className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                <span>{disabledHint}</span>
               </div>
             )}
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-stone-600 uppercase tracking-wide">
-                Describe your thoughts <span className="font-normal text-stone-400 normal-case tracking-normal">(optional)</span>
-              </label>
-              <textarea
+            <div className="space-y-2">
+              <Label htmlFor={promptId} className="text-xs font-semibold uppercase tracking-wider text-foreground-secondary">
+                Describe your thoughts{" "}
+                <span className="font-normal normal-case tracking-normal text-muted-foreground">
+                  (optional)
+                </span>
+              </Label>
+              <Textarea
+                id={promptId}
                 ref={promptRef}
                 value={userPrompt}
                 onChange={(e) => setUserPrompt(e.target.value)}
                 disabled={disabled}
                 placeholder={`e.g. "Focus on leadership skills and highlight 3 years in fintech…"`}
                 rows={3}
-                className="w-full px-3 py-2.5 text-sm rounded-xl border border-[#fde3c8] bg-[#fff7ed] placeholder:text-stone-400 focus:outline-none focus:border-[#f97316] focus:ring-2 focus:ring-[#f97316]/20 resize-none transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                className="min-h-[88px] resize-none"
               />
             </div>
 
             {error && (
-              <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive-soft px-3 py-2 text-xs text-destructive-soft-foreground"
+              >
+                <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                <span>{error}</span>
+              </div>
             )}
 
-            {/* Action buttons */}
-            <div className={`flex gap-2 ${hasContent ? "flex-col sm:flex-row" : ""}`}>
+            <DialogFooter className={hasContent ? "sm:flex-row" : ""}>
               {hasContent ? (
                 <>
                   <Button
-                    onClick={handleGenerate}
-                    disabled={disabled}
-                    className="flex-1 gap-2 bg-gradient-to-r from-orange-500 to-red-500 text-white border-0 hover:from-orange-600 hover:to-red-600 h-9 text-sm"
-                  >
-                    <Sparkles size={14} />
-                    Generate new
-                  </Button>
-                  <Button
+                    variant="outline"
                     onClick={handleImprove}
                     disabled={disabled}
-                    variant="outline"
-                    className="flex-1 gap-2 border-orange-300 text-orange-600 hover:bg-orange-50 h-9 text-sm"
+                    className="sm:flex-1"
                   >
-                    <Wand2 size={14} />
+                    <Wand2 className="size-4" aria-hidden="true" />
                     Improve existing
+                  </Button>
+                  <Button
+                    variant="ai"
+                    onClick={handleGenerate}
+                    disabled={disabled}
+                    className="sm:flex-1"
+                  >
+                    <Sparkles className="size-4" aria-hidden="true" />
+                    Generate new
                   </Button>
                 </>
               ) : (
                 <Button
+                  variant="ai"
+                  size="lg"
                   onClick={handleGenerate}
                   disabled={disabled}
-                  className="w-full gap-2 bg-gradient-to-r from-orange-500 to-red-500 text-white border-0 hover:from-orange-600 hover:to-red-600 h-10 text-sm font-semibold"
+                  className="w-full"
                 >
-                  <Sparkles size={15} />
+                  <Sparkles className="size-4" aria-hidden="true" />
                   Generate with AI
-                  <ChevronRight size={14} className="ml-auto" />
+                  <ChevronRight className="ml-auto size-4" aria-hidden="true" />
                 </Button>
               )}
-            </div>
+            </DialogFooter>
           </div>
         )}
 
         {/* ── PHASE: RESULT ── */}
         {phase === "result" && (
-          <div className="px-5 py-5 space-y-4">
-            {/* Generated content preview */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-stone-600 uppercase tracking-wide">Generated {contextLabel}</label>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <p className="text-xs font-semibold uppercase tracking-wider text-foreground-secondary">
+                Generated {contextLabel}
+              </p>
               <div
-                className="text-sm text-stone-700 leading-relaxed bg-[#fff7ed] border border-[#fde3c8] rounded-xl px-4 py-3 max-h-52 overflow-y-auto preview"
+                data-testid="ai-result-preview"
+                className="max-h-56 overflow-y-auto rounded-lg border border-border bg-secondary/50 px-4 py-3 text-sm leading-relaxed text-foreground preview"
                 dangerouslySetInnerHTML={{ __html: sanitizeHtml(result) }}
               />
             </div>
 
-            {/* Refine input */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-stone-600 uppercase tracking-wide">
-                Refine further <span className="font-normal text-stone-400 normal-case tracking-normal">(optional)</span>
-              </label>
-              <textarea
+            <div className="space-y-2">
+              <Label htmlFor={refineId} className="text-xs font-semibold uppercase tracking-wider text-foreground-secondary">
+                Refine further{" "}
+                <span className="font-normal normal-case tracking-normal text-muted-foreground">
+                  (optional)
+                </span>
+              </Label>
+              <Textarea
+                id={refineId}
                 ref={refineRef}
                 value={refinePrompt}
                 onChange={(e) => setRefinePrompt(e.target.value)}
                 placeholder={`e.g. "Make it more concise" or "Add metrics and numbers…"`}
                 rows={2}
-                className="w-full px-3 py-2.5 text-sm rounded-xl border border-[#fde3c8] bg-[#fff7ed] placeholder:text-stone-400 focus:outline-none focus:border-[#f97316] focus:ring-2 focus:ring-[#f97316]/20 resize-none transition-all"
-                onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleRegenerate(); } }}
+                className="min-h-[68px] resize-none"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent?.isComposing) {
+                    e.preventDefault();
+                    handleRegenerate();
+                  }
+                }}
               />
             </div>
 
-            {/* Action buttons */}
-            <div className="flex gap-2">
+            <DialogFooter className="sm:flex-row">
               <Button
-                onClick={handleRegenerate}
                 variant="outline"
-                className="flex-1 gap-2 border-orange-300 text-orange-600 hover:bg-orange-50 h-9 text-sm"
+                onClick={handleRegenerate}
+                className="sm:flex-1"
               >
-                <RefreshCw size={13} />
+                <RefreshCw className="size-3.5" aria-hidden="true" />
                 Regenerate
               </Button>
               <Button
+                variant="ai"
                 onClick={handleApply}
-                className="flex-1 gap-2 bg-gradient-to-r from-orange-500 to-red-500 text-white border-0 hover:from-orange-600 hover:to-red-600 h-9 text-sm font-semibold"
+                className="sm:flex-1"
               >
-                <Check size={14} />
+                <Check className="size-4" aria-hidden="true" />
                 Apply
               </Button>
-            </div>
+            </DialogFooter>
           </div>
         )}
-
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

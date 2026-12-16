@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { Outlet } from "react-router-dom";
+import { ToastProvider } from "./components/ui/toast.jsx";
 
 let legacyResumeDraftCleaned = false;
 
@@ -21,11 +22,13 @@ function App() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-background">
-      <main>
-        <Outlet />
-      </main>
-    </div>
+    <ToastProvider>
+      <div className="min-h-screen bg-background">
+        <main>
+          <Outlet />
+        </main>
+      </div>
+    </ToastProvider>
   );
 }
 

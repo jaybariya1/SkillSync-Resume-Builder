@@ -48,6 +48,7 @@ import PersonalInfoStep from "../components/resume/steps/PersonalInfoStep";
 import ResumePreview from "../components/resume/ResumePreview";
 import ResumeEditor from "../components/resume/ResumeEditor";
 import Dashboard from "../pages/Dashboard";
+import { ToastProvider } from "../components/ui/toast.jsx";
 import { exportPDF } from "../hooks/useExport";
 
 const STORAGE_REF_1 =
@@ -349,11 +350,13 @@ describe("Dashboard — photo thumbnail display & reference-based duplication", 
     mockResumeApi.createResume.mockResolvedValueOnce(copied);
 
     const { container } = render(
-      <MemoryRouter initialEntries={["/dashboard"]}>
-        <Routes>
-          <Route path="/dashboard" element={<Dashboard />} />
-        </Routes>
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={["/dashboard"]}>
+          <Routes>
+            <Route path="/dashboard" element={<Dashboard />} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
     );
 
     await waitFor(() => expect(screen.getByText("Storage Signed Resume")).toBeTruthy());
