@@ -7,12 +7,12 @@ import {
   Plus, FileText, Edit3, Trash2, Copy, Search,
   Sparkles, Briefcase, TrendingUp, BarChart2, Target,
   Download, ChevronDown, CheckCircle2, XCircle, AlertCircle,
-  Clock, ChevronRight, Zap,
+  Clock, ChevronLeft, ChevronRight, Zap,
 } from "lucide-react";
 import { loadSkillGapAnalyses } from "../services/skillGapAnalyzer";
-import { createResume, deleteResume, listResumes } from "../services/resumeApi";
+import { createResume, deleteResume, getResumeById, listResumes } from "../services/resumeApi";
 import { stripDerivedFullLocation } from "../lib/resumePayload";
-import { isStoragePhotoRef } from "../lib/resumeSchema";
+import { isStoragePhotoRef, isSupabaseSignedUrl } from "../lib/resumeSchema";
 import { filterAndSortResumes, RESUME_FILTER_OPTIONS } from "../lib/dashboardUtils";
 import { template } from "lodash";
 
@@ -386,18 +386,49 @@ function StatCard({ label, value, Icon, iconBg, iconColor }) {
 
 // ─── Main Dashboard ───────────────────────────────────────────────────────────
 
+const DASHBOARD_PAGE_SIZE = 12;
+const SEARCH_DEBOUNCE_MS = 300;
+
+function mapFilterModeToSort(filterMode) {
+  if (filterMode === "template") return "template_asc";
+  return "updated_desc";
+}
+
 export default function Dashboard() {
   const [resumes, setResumes] = useState([]);
+  const [pagination, setPagination] = useState({
+    limit: DASHBOARD_PAGE_SIZE,
+    offset: 0,
+    total: 0,
+    hasMore: false,
+  });
+  const [isServerPaginated, setIsServerPaginated] = useState(true);
+  const [offset, setOffset] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [fetchingPage, setFetchingPage] = useState(false);
+  const [fetchError, setFetchError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [filterMode, setFilterMode] = useState("all");
   const [showFilterMenu, setShowFilterMenu] = useState(false);
   const [skillGapAnalyses, setSkillGapAnalyses] = useState([]);
   const [loadingAnalyses, setLoadingAnalyses] = useState(true);
   const filterMenuRef = useRef(null);
   const skillGapSectionRef = useRef(null);
+  const fetchSeqRef = useRef(0);
+  const isMountedRef = useRef(true);
+  const hasLoadedOnceRef = useRef(false);
   const { user, profile } = useAuth();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!showFilterMenu) return;
@@ -410,55 +441,138 @@ export default function Dashboard() {
     return () => document.removeEventListener("mousedown", handler);
   }, [showFilterMenu]);
 
-  useEffect(() => { fetchResumes(); }, []);
+  // Debounce server-side search and reset pagination offset to 0 on change
+  useEffect(() => {
+    const trimmed = search.trim();
+    if (trimmed === debouncedSearch) return;
+    const timer = setTimeout(() => {
+      setOffset(0);
+      setDebouncedSearch(trimmed);
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [search, debouncedSearch]);
+
+  useEffect(() => {
+    const seq = ++fetchSeqRef.current;
+    const sort = mapFilterModeToSort(filterMode);
+    const params = {
+      limit: DASHBOARD_PAGE_SIZE,
+      offset,
+      sort,
+      ...(debouncedSearch ? { search: debouncedSearch } : {}),
+    };
+
+    if (!hasLoadedOnceRef.current) {
+      setLoading(true);
+    } else {
+      setFetchingPage(true);
+    }
+    setFetchError("");
+
+    listResumes(params)
+      .then((res) => {
+        if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
+        if (res && typeof res === "object" && Array.isArray(res.items)) {
+          setIsServerPaginated(true);
+          setResumes(res.items);
+          setPagination({
+            limit: res.pagination?.limit ?? DASHBOARD_PAGE_SIZE,
+            offset: res.pagination?.offset ?? offset,
+            total: res.pagination?.total ?? res.items.length,
+            hasMore: Boolean(res.pagination?.hasMore),
+          });
+        } else {
+          const items = Array.isArray(res) ? res : [];
+          setIsServerPaginated(false);
+          setResumes(items);
+          setPagination({
+            limit: DASHBOARD_PAGE_SIZE,
+            offset: 0,
+            total: items.length,
+            hasMore: false,
+          });
+        }
+        hasLoadedOnceRef.current = true;
+      })
+      .catch((err) => {
+        if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
+        console.error("Failed to fetch resumes:", err);
+        setFetchError(err?.message || "Failed to load resumes. Please try again.");
+        hasLoadedOnceRef.current = true;
+      })
+      .finally(() => {
+        if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
+        setLoading(false);
+        setFetchingPage(false);
+      });
+  }, [offset, filterMode, debouncedSearch, reloadNonce]);
+
   useEffect(() => {
     loadSkillGapAnalyses()
       .then(data => setSkillGapAnalyses(data || []))
       .finally(() => setLoadingAnalyses(false));
   }, []);
 
-  const fetchResumes = async () => {
-    setLoading(true);
-    try {
-      const data = await listResumes();
-      setResumes(data || []);
-    } catch (err) {
-      console.error("Failed to fetch resumes:", err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const handleDelete = async (id) => {
+    setActionError("");
     try {
       await deleteResume(id);
-      setResumes(prev => prev.filter(r => r.id !== id));
+      if (isServerPaginated) {
+        if (resumes.length <= 1 && offset > 0) {
+          setOffset((prev) => Math.max(0, prev - DASHBOARD_PAGE_SIZE));
+        } else {
+          setReloadNonce((n) => n + 1);
+        }
+      } else {
+        setResumes(prev => prev.filter(r => r.id !== id));
+      }
     } catch {
       alert("Could not delete resume. Please try again.");
     }
   };
 
   const handleDuplicate = async (resume) => {
+    setActionError("");
     try {
+      // Fetch the complete resume record by ID so duplication never relies on
+      // potentially incomplete list-item photo or content fields.
+      const fullResume = await getResumeById(resume.id);
+      if (!fullResume) {
+        throw new Error("Could not load full resume for duplication.");
+      }
       const cleanContent = stripDerivedFullLocation(
-        resume.content && typeof resume.content === "object" ? resume.content : {}
+        fullResume.content && typeof fullResume.content === "object" ? fullResume.content : {}
       );
+      const rawPhoto = typeof fullResume.profile_photo === "string" ? fullResume.profile_photo : null;
+      const persistentPhoto = rawPhoto && !isSupabaseSignedUrl(rawPhoto) ? rawPhoto : null;
+
       const data = await createResume({
-        title:            `${resume.title || "Untitled"} (Copy)`,
-        full_name:        resume.full_name ?? null,
-        role:             resume.role ?? null,
-        email:            resume.email ?? null,
-        template_id:      resume.template_id ?? null,
-        accent_color:     resume.accent_color ?? null,
-        step_order:       resume.step_order ?? [1, 2, 3, 4, 5],
-        section_titles:   resume.section_titles ?? {},
-        hide_skill_level: resume.hide_skill_level ?? false,
-        profile_photo:    resume.profile_photo ?? null,
+        title:            `${fullResume.title || "Untitled"} (Copy)`,
+        full_name:        fullResume.full_name ?? null,
+        role:             fullResume.role ?? null,
+        email:            fullResume.email ?? null,
+        template_id:      fullResume.template_id ?? null,
+        accent_color:     fullResume.accent_color ?? null,
+        step_order:       fullResume.step_order ?? [1, 2, 3, 4, 5],
+        section_titles:   fullResume.section_titles ?? {},
+        hide_skill_level: fullResume.hide_skill_level ?? false,
+        profile_photo:    persistentPhoto,
         content:          cleanContent,
       });
-      if (data) setResumes(prev => [data, ...prev]);
+      if (data) {
+        if (isServerPaginated) {
+          if (offset !== 0) {
+            setOffset(0);
+          } else {
+            setReloadNonce((n) => n + 1);
+          }
+        } else {
+          setResumes(prev => [data, ...prev]);
+        }
+      }
     } catch (err) {
       console.error("Failed to duplicate resume:", err);
+      setActionError(err?.message || "Could not duplicate resume. Please try again.");
     }
   };
 
@@ -483,7 +597,8 @@ export default function Dashboard() {
   const avgCompleteness = resumes.length > 0
     ? Math.round(resumes.reduce((s, r) => s + completeness(r), 0) / resumes.length)
     : 0;
-  const filtered = filterAndSortResumes(resumes, { search, filterMode });
+  const filtered = isServerPaginated ? resumes : filterAndSortResumes(resumes, { search, filterMode });
+  const totalResumes = isServerPaginated ? pagination.total : filtered.length;
   const activeFilterLabel =
     RESUME_FILTER_OPTIONS.find((opt) => opt.id === filterMode)?.label || "All Resumes";
 
@@ -573,9 +688,9 @@ export default function Dashboard() {
             {greeting}, {firstName}
           </h1>
           <p className="text-gray-500 mt-1 text-sm">
-            {resumes.length === 0
+            {totalResumes === 0
               ? "Ready to build your first resume?"
-              : `You have ${resumes.length} resume${resumes.length !== 1 ? "s" : ""}. Keep building your career!`}
+              : `You have ${totalResumes} resume${totalResumes !== 1 ? "s" : ""}. Keep building your career!`}
           </p>
         </div>
 
@@ -637,6 +752,7 @@ export default function Dashboard() {
                       type="button"
                       role="menuitem"
                       onClick={() => {
+                        setOffset(0);
                         setFilterMode(opt.id);
                         setShowFilterMenu(false);
                       }}
@@ -654,8 +770,27 @@ export default function Dashboard() {
             </div>
           </div>
 
+          {/* Action / fetch error banner */}
+          {(fetchError || actionError) && (
+            <div
+              role="alert"
+              className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+            >
+              <span>{fetchError || actionError}</span>
+              {fetchError && (
+                <button
+                  type="button"
+                  onClick={() => setReloadNonce((n) => n + 1)}
+                  className="rounded-md bg-white px-3 py-1 text-xs font-semibold text-red-700 border border-red-200 hover:bg-red-100 transition-colors"
+                >
+                  Retry
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Empty state */}
-          {filtered.length === 0 && (
+          {!fetchError && !fetchingPage && filtered.length === 0 && (
             <div className="flex flex-col items-center justify-center py-20 text-center rounded-2xl border-2 border-dashed border-gray-200 bg-white">
               <div className="w-16 h-16 rounded-2xl bg-orange-50 flex items-center justify-center mb-4">
                 <FileText className="h-8 w-8 text-orange-400" />
@@ -682,7 +817,7 @@ export default function Dashboard() {
 
           {/* 2-column cards */}
           {filtered.length > 0 && (
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className={`grid gap-4 sm:grid-cols-2 transition-opacity ${fetchingPage ? "opacity-60" : ""}`}>
               {filtered.map(resume => (
                 <ResumeCard
                   key={resume.id}
@@ -692,6 +827,35 @@ export default function Dashboard() {
                   onDuplicate={handleDuplicate}
                 />
               ))}
+            </div>
+          )}
+
+          {/* Pagination controls */}
+          {isServerPaginated && (pagination.total > DASHBOARD_PAGE_SIZE || offset > 0 || pagination.hasMore) && (
+            <div className="mt-5 flex items-center justify-between border-t border-gray-200 pt-4 text-sm text-gray-600">
+              <span>
+                Showing {filtered.length === 0 ? 0 : offset + 1}–{offset + filtered.length} of {pagination.total} resumes
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={offset === 0 || fetchingPage}
+                  onClick={() => setOffset((prev) => Math.max(0, prev - DASHBOARD_PAGE_SIZE))}
+                  className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  disabled={!pagination.hasMore || fetchingPage}
+                  onClick={() => setOffset((prev) => prev + DASHBOARD_PAGE_SIZE)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                >
+                  Next
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
             </div>
           )}
         </div>

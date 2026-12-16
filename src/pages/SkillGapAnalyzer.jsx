@@ -11,6 +11,7 @@ import {
   loadUserResumes,
   saveSkillGapAnalysis,
 } from "../services/skillGapAnalyzer";
+import { getResumeById } from "../services/resumeApi";
 import ResultsView from "../components/skill-gap/ResultsView";
 
 // ─── Step 1: Resume Source ─────────────────────────────────────────────────────
@@ -234,12 +235,15 @@ export default function SkillGapAnalyzer() {
       if (source.type === "pdf") {
         parsed = await parseResumeWithAI(source.file);
       } else {
-        // saved resume — top-level columns + content blob
-        const c = source.resume.content || {};
-        const r = source.resume;
+        // Picker loads lightweight summary items (`view=summary`); fetch complete resume before analysis
+        const fullResume = await getResumeById(source.resume.id);
+        if (!fullResume) {
+          throw new Error("Could not load the selected resume. Please try again.");
+        }
+        const c = fullResume.content || {};
         parsed = {
-          name:             r.full_name || `${c.firstName || ""} ${c.lastName || ""}`.trim(),
-          role:             r.role || c.role || "",
+          name:             fullResume.full_name || `${c.firstName || ""} ${c.lastName || ""}`.trim(),
+          role:             fullResume.role || c.role || "",
           skills:           (c.skills || []).map(s => typeof s === "string" ? s : s.name).filter(Boolean),
           experience_years: (c.experience || []).length,
           experience:       (c.experience || []).map(e => ({ title: e.title, company: e.company, duration: "" })),

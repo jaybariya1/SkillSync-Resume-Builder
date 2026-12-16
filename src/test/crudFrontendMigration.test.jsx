@@ -184,18 +184,32 @@ describe("Dashboard CRUD — duplication preserves customizations & deletion wor
       content: { summary: "Experienced engineer", city: "Boston", country: "USA", fullLocation: "Boston, USA" },
     };
 
+    let serverRows = [resumeRow];
     mockApi.apiGet.mockImplementation((path) => {
-      if (path === "/api/resumes") return Promise.resolve([resumeRow]);
+      if (path === "/api/resumes" || path.startsWith("/api/resumes?")) {
+        return Promise.resolve({
+          items: [...serverRows],
+          pagination: { limit: 12, offset: 0, total: serverRows.length, hasMore: false },
+        });
+      }
+      if (path === "/api/resumes/res-100") return Promise.resolve(resumeRow);
       if (path === "/api/skill-gap") return Promise.resolve([]);
       return Promise.resolve([]);
     });
 
-    mockApi.apiPost.mockResolvedValueOnce({
-      ...resumeRow,
-      id: "res-101",
-      title: "Staff Resume (Copy)",
+    mockApi.apiPost.mockImplementationOnce(async () => {
+      const created = {
+        ...resumeRow,
+        id: "res-101",
+        title: "Staff Resume (Copy)",
+      };
+      serverRows = [created, ...serverRows];
+      return created;
     });
-    mockApi.apiDelete.mockResolvedValueOnce({ id: "res-100", deleted: true });
+    mockApi.apiDelete.mockImplementationOnce(async () => {
+      serverRows = serverRows.filter((r) => r.id !== "res-100");
+      return { id: "res-100", deleted: true };
+    });
 
     render(
       <MemoryRouter initialEntries={["/dashboard"]}>
@@ -229,7 +243,7 @@ describe("Dashboard CRUD — duplication preserves customizations & deletion wor
     fireEvent.click(deleteButtons[1]); // original is second after copy prepended
     fireEvent.click(screen.getByRole("button", { name: /confirm delete\?/i }));
     await waitFor(() => expect(mockApi.apiDelete).toHaveBeenCalledWith("/api/resumes/res-100"));
-    expect(screen.queryByText("Staff Resume")).toBeNull();
+    await waitFor(() => expect(screen.queryByText("Staff Resume")).toBeNull());
   });
 
   it("preserves legacy-only fullLocation into canonical location when duplicating from Dashboard", async () => {
@@ -249,16 +263,27 @@ describe("Dashboard CRUD — duplication preserves customizations & deletion wor
       content: { summary: "Legacy bio", fullLocation: "  Manchester, UK  " },
     };
 
+    let legacyRows = [legacyResumeRow];
     mockApi.apiGet.mockImplementation((path) => {
-      if (path === "/api/resumes") return Promise.resolve([legacyResumeRow]);
+      if (path === "/api/resumes" || path.startsWith("/api/resumes?")) {
+        return Promise.resolve({
+          items: [...legacyRows],
+          pagination: { limit: 12, offset: 0, total: legacyRows.length, hasMore: false },
+        });
+      }
+      if (path === "/api/resumes/res-legacy-loc") return Promise.resolve(legacyResumeRow);
       if (path === "/api/skill-gap") return Promise.resolve([]);
       return Promise.resolve([]);
     });
-    mockApi.apiPost.mockResolvedValueOnce({
-      ...legacyResumeRow,
-      id: "res-legacy-copy",
-      title: "Legacy Resume (Copy)",
-      content: { summary: "Legacy bio", location: "Manchester, UK" },
+    mockApi.apiPost.mockImplementationOnce(async () => {
+      const created = {
+        ...legacyResumeRow,
+        id: "res-legacy-copy",
+        title: "Legacy Resume (Copy)",
+        content: { summary: "Legacy bio", location: "Manchester, UK" },
+      };
+      legacyRows = [created, ...legacyRows];
+      return created;
     });
 
     render(

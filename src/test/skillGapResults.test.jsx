@@ -238,7 +238,7 @@ describe("Dashboard filters, History scroll, Open & Export, and sign-out", () =>
     const scrollIntoViewMock = vi.fn();
     Element.prototype.scrollIntoView = scrollIntoViewMock;
 
-    mockListResumes.mockResolvedValueOnce(RESUMES);
+    mockListResumes.mockResolvedValue(RESUMES);
 
     render(
       <MemoryRouter initialEntries={["/dashboard"]}>

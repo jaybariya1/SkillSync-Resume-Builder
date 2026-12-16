@@ -76,12 +76,21 @@ export async function deleteSkillGapAnalysis(id) {
 }
 
 /**
- * Load saved resumes for the current user via Resume API (`GET /api/resumes`).
+ * Load lightweight saved resume summaries for the current user via Resume API
+ * (`GET /api/resumes?view=summary&limit=50&offset=0`).
  */
-export async function loadUserResumes() {
+export async function loadUserResumes(params = {}) {
   try {
-    const data = await listResumes();
-    return data || [];
+    const res = await listResumes({
+      view: "summary",
+      limit: 50,
+      offset: 0,
+      ...params,
+    });
+    if (res && typeof res === "object" && Array.isArray(res.items)) {
+      return res.items;
+    }
+    return Array.isArray(res) ? res : [];
   } catch {
     return [];
   }

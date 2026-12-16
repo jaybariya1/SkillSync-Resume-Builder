@@ -331,12 +331,22 @@ describe("Dashboard — photo thumbnail display & reference-based duplication", 
       },
     ];
 
-    mockResumeApi.listResumes.mockResolvedValueOnce(resumes);
-    mockResumeApi.createResume.mockResolvedValueOnce({
+    const copied = {
       ...resumes[0],
       id: "res-storage-copy",
       title: "Storage Signed Resume (Copy)",
-    });
+    };
+    mockResumeApi.listResumes
+      .mockResolvedValueOnce({
+        items: resumes,
+        pagination: { limit: 12, offset: 0, total: resumes.length, hasMore: false },
+      })
+      .mockResolvedValueOnce({
+        items: [copied, ...resumes],
+        pagination: { limit: 12, offset: 0, total: resumes.length + 1, hasMore: false },
+      });
+    mockResumeApi.getResumeById.mockResolvedValueOnce(resumes[0]);
+    mockResumeApi.createResume.mockResolvedValueOnce(copied);
 
     const { container } = render(
       <MemoryRouter initialEntries={["/dashboard"]}>
