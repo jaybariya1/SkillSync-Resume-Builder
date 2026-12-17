@@ -124,6 +124,7 @@ const ExperienceStep = () => {
         const startDateId = `${fieldBase}-start-date`;
         const endDateId = `${fieldBase}-end-date`;
         const currentId = `${fieldBase}-current`;
+        const descriptionLabelId = `${fieldBase}-description-label`;
 
         return (
           <div
@@ -256,7 +257,10 @@ const ExperienceStep = () => {
 
                 <div>
                   <div className="flex items-center justify-between mb-2">
-                    <Label className="text-xs">Description</Label>
+                    <Label id={descriptionLabelId} className="text-xs">
+                      Description{" "}
+                      <span className="sr-only">{`for ${entryName}`}</span>
+                    </Label>
                     <Button
                       type="button"
                       variant="ai"
@@ -270,6 +274,8 @@ const ExperienceStep = () => {
                   <RichTextEditor
                     value={exp.description || ""}
                     onChange={(val) => updateExperience(entryKey, index, hasId, "description", val)}
+                    ariaLabelledBy={descriptionLabelId}
+                    placeholder="Describe your responsibilities, achievements, and measurable impact..."
                   />
                 </div>
               </div>

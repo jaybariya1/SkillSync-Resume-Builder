@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { render, cleanup, fireEvent, screen } from "@testing-library/react";
+import { render, cleanup, fireEvent, screen, within, waitFor } from "@testing-library/react";
 import {
   DEFAULT_STEP_ORDER,
   PAGE_MARGIN_MAP,
@@ -348,5 +348,234 @@ describe("CustomizePanel UI switching & persistence", () => {
     const restored = document.getElementById("resume-preview");
     expect(restored).not.toBeNull();
     expect(restored.parentNode.id).not.toBe("resume-print-container");
+  });
+
+  it("renders shared Radix Tabs with accessible roles, keyboard navigation, and working tab panels", async () => {
+    const { container } = render(<Harness initialTemplate="impact" />);
+
+    const tablist = screen.getByRole("tablist", { name: /customize resume sections/i });
+    expect(tablist.getAttribute("data-slot")).toBe("tabs-list");
+
+    const templatesTab = within(tablist).getByRole("tab", { name: /template & colors/i });
+    const textTab = within(tablist).getByRole("tab", { name: /^text$/i });
+    const layoutTab = within(tablist).getByRole("tab", { name: /^layout$/i });
+
+    expect(templatesTab.getAttribute("data-slot")).toBe("tabs-trigger");
+    expect(templatesTab.getAttribute("aria-selected")).toBe("true");
+    expect(textTab.getAttribute("aria-selected")).toBe("false");
+    expect(layoutTab.getAttribute("aria-selected")).toBe("false");
+
+    const initialPanel = screen.getByRole("tabpanel");
+    expect(initialPanel.getAttribute("id")).toBe(templatesTab.getAttribute("aria-controls"));
+
+    // Keyboard ArrowRight moves focus and activates Text tab
+    templatesTab.focus();
+    fireEvent.keyDown(templatesTab, { key: "ArrowRight" });
+    await waitFor(() => expect(textTab.getAttribute("aria-selected")).toBe("true"));
+    expect(document.activeElement).toBe(textTab);
+    expect(screen.getByRole("group", { name: /font family/i })).toBeTruthy();
+
+    // Font customization works cleanly inside Text tab
+    const georgiaBtn = screen.getByRole("button", { name: /georgia/i });
+    expect(georgiaBtn.getAttribute("type")).toBe("button");
+    expect(georgiaBtn.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(georgiaBtn);
+    expect(georgiaBtn.getAttribute("aria-pressed")).toBe("true");
+
+    const size14Btn = screen.getByRole("button", { name: "14" });
+    expect(size14Btn.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(size14Btn);
+    expect(size14Btn.getAttribute("aria-pressed")).toBe("true");
+    const previewEl = container.querySelector("#resume-preview");
+    expect(previewEl.style.fontFamily).toContain("Georgia");
+    expect(previewEl.style.fontSize).toBe("14px");
+
+    // Keyboard ArrowRight moves from Text to Layout tab
+    textTab.focus();
+    fireEvent.keyDown(textTab, { key: "ArrowRight" });
+    await waitFor(() => expect(layoutTab.getAttribute("aria-selected")).toBe("true"));
+    expect(document.activeElement).toBe(layoutTab);
+    expect(screen.getByRole("group", { name: /page margins/i })).toBeTruthy();
+
+    // Keyboard ArrowLeft moves back to Text tab
+    fireEvent.keyDown(layoutTab, { key: "ArrowLeft" });
+    await waitFor(() => expect(textTab.getAttribute("aria-selected")).toBe("true"));
+    expect(document.activeElement).toBe(textTab);
+  });
+
+  it("renders template cards as semantic focusable buttons with aria-pressed, no nested interactive elements, and live preview updates", () => {
+    const { container } = render(<Harness initialTemplate="modern" />);
+
+    const classicBtn = screen.getByRole("button", { name: /classic template/i });
+    const impactBtn = screen.getByRole("button", { name: /impact template/i });
+    const executiveBtn = screen.getByRole("button", { name: /executive template/i });
+
+    for (const btn of [classicBtn, impactBtn, executiveBtn]) {
+      expect(btn.tagName).toBe("BUTTON");
+      expect(btn.getAttribute("type")).toBe("button");
+      expect(btn.querySelector("button, a, input, select, textarea")).toBeNull();
+    }
+
+    expect(classicBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(impactBtn.getAttribute("aria-pressed")).toBe("false");
+
+    // Filter pills expose aria-pressed and filter template buttons accurately
+    const twoColFilter = screen.getByRole("button", { name: "Two column" });
+    expect(twoColFilter.getAttribute("type")).toBe("button");
+    expect(twoColFilter.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(twoColFilter);
+    expect(twoColFilter.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByRole("button", { name: /classic template/i })).toBeNull();
+    expect(screen.getByRole("button", { name: /executive template/i })).toBeTruthy();
+
+    // Reset filter to All and activate Impact template after focusing it
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    const impactAfterFilter = screen.getByRole("button", { name: /impact template/i });
+    impactAfterFilter.focus();
+    expect(document.activeElement).toBe(impactAfterFilter);
+    fireEvent.click(impactAfterFilter);
+
+    expect(impactAfterFilter.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: /classic template/i }).getAttribute("aria-pressed")).toBe("false");
+    expect(screen.queryByText(/fixed color scheme/i)).toBeNull();
+    expect(container.querySelector("#resume-preview")).not.toBeNull();
+  });
+
+  it("exposes accessible switch semantics, labels, descriptions, and state updates for all Layout toggles", () => {
+    const { container } = render(<Harness initialTemplate="modern" />);
+
+    fireEvent.click(screen.getByRole("tab", { name: /^layout$/i }));
+
+    const hideSkillsSwitch = screen.getByRole("switch", { name: /hide skill level bars/i });
+    const compactSwitch = screen.getByRole("switch", { name: /compact spacing/i });
+    const photoSwitch = screen.getByRole("switch", { name: /include photo placeholder/i });
+    const twoColSwitch = screen.getByRole("switch", { name: /two-column skills/i });
+
+    // Associated via Label htmlFor/id and aria-describedby
+    expect(screen.getByLabelText(/hide skill level bars/i)).toBe(hideSkillsSwitch);
+    expect(screen.getByLabelText(/compact spacing/i)).toBe(compactSwitch);
+    expect(screen.getByLabelText(/include photo placeholder/i)).toBe(photoSwitch);
+    expect(screen.getByLabelText(/two-column skills/i)).toBe(twoColSwitch);
+
+    for (const sw of [hideSkillsSwitch, compactSwitch, photoSwitch, twoColSwitch]) {
+      expect(sw.getAttribute("type")).toBe("button");
+      const labelledById = sw.getAttribute("aria-labelledby");
+      const describedById = sw.getAttribute("aria-describedby");
+      expect(labelledById).toBeTruthy();
+      expect(document.getElementById(labelledById)).toBeTruthy();
+      expect(describedById).toBeTruthy();
+      expect(document.getElementById(describedById)).toBeTruthy();
+    }
+
+    // Unsupported photo option is disabled on Classic (modern) and reflects stored false state
+    expect(photoSwitch.disabled).toBe(true);
+    expect(photoSwitch.getAttribute("aria-checked")).toBe("false");
+    expect(document.getElementById(photoSwitch.getAttribute("aria-describedby")).textContent).toContain(
+      "Not supported by this template"
+    );
+
+    // Focus and activate Compact spacing and Two-column skills
+    compactSwitch.focus();
+    expect(document.activeElement).toBe(compactSwitch);
+    expect(compactSwitch.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(compactSwitch);
+    expect(compactSwitch.getAttribute("aria-checked")).toBe("true");
+    expect(container.querySelector("#resume-preview").getAttribute("data-compact")).toBe("true");
+
+    twoColSwitch.focus();
+    fireEvent.click(twoColSwitch);
+    expect(twoColSwitch.getAttribute("aria-checked")).toBe("true");
+    expect(
+      container.querySelector("#resume-preview [data-skills-columns]")?.getAttribute("data-skills-columns")
+    ).toBe("2");
+
+    // Clicking the visible label also toggles Hide skill level bars
+    expect(hideSkillsSwitch.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(screen.getByText("Hide skill level bars"));
+    expect(hideSkillsSwitch.getAttribute("aria-checked")).toBe("true");
+
+    // Page margins expose aria-pressed and update preview padding
+    const wideBtn = screen.getByRole("button", { name: "Wide" });
+    expect(wideBtn.getAttribute("type")).toBe("button");
+    expect(wideBtn.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(wideBtn);
+    expect(wideBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(container.querySelector("#resume-preview").innerHTML).toMatch(/64px|80px/);
+  });
+
+  it("preserves aria-checked='true' on disabled switches when stored setting is true and blocks activation", () => {
+    render(
+      <Harness
+        initialTemplate="modern"
+        initialData={{ ...FULL_RESUME, showPhoto: true, compactSpacing: true }}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: /^layout$/i }));
+
+    // Enabled switch with on={true} exposes aria-checked="true"
+    const compactSwitch = screen.getByRole("switch", { name: /compact spacing/i });
+    expect(compactSwitch.disabled).toBe(false);
+    expect(compactSwitch.getAttribute("aria-checked")).toBe("true");
+
+    // Disabled switch with on={true} still exposes aria-checked="true" and preserves accessible name/description
+    const photoSwitch = screen.getByRole("switch", { name: /include photo placeholder/i });
+    expect(photoSwitch.disabled).toBe(true);
+    expect(photoSwitch.getAttribute("aria-checked")).toBe("true");
+    expect(document.getElementById(photoSwitch.getAttribute("aria-labelledby")).textContent).toBe(
+      "Include photo placeholder"
+    );
+    expect(document.getElementById(photoSwitch.getAttribute("aria-describedby")).textContent).toContain(
+      "Not supported by this template"
+    );
+
+    // Attempting to activate the disabled switch or its label does not toggle or mutate the stored setting
+    fireEvent.click(photoSwitch);
+    fireEvent.click(screen.getByText("Include photo placeholder"));
+    expect(photoSwitch.getAttribute("aria-checked")).toBe("true");
+
+    // Switching to a photo-supporting template (Executive/sidebar) shows the preserved true setting as enabled
+    fireEvent.click(screen.getByRole("tab", { name: /template & colors/i }));
+    fireEvent.click(screen.getByRole("button", { name: /executive template/i }));
+    fireEvent.click(screen.getByRole("tab", { name: /^layout$/i }));
+
+    const photoSwitchOnSidebar = screen.getByRole("switch", { name: /include photo placeholder/i });
+    expect(photoSwitchOnSidebar.disabled).toBe(false);
+    expect(photoSwitchOnSidebar.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("exposes descriptive accessible names, aria-pressed, and live preview updates for color swatches and custom color input", () => {
+    const { container } = render(<Harness initialTemplate="impact" />);
+
+    const swatchGroup = screen.getByRole("group", { name: /accent color presets/i });
+    const defaultGoldSwatch = within(swatchGroup).getByRole("button", {
+      name: /select gold accent color \(#d4a017\)/i,
+    });
+    const royalBlueSwatch = within(swatchGroup).getByRole("button", {
+      name: /select royal blue accent color \(#1d4ed8\)/i,
+    });
+
+    expect(defaultGoldSwatch.getAttribute("type")).toBe("button");
+    expect(defaultGoldSwatch.getAttribute("aria-pressed")).toBe("true");
+    expect(defaultGoldSwatch.querySelector("svg")).not.toBeNull();
+    expect(royalBlueSwatch.getAttribute("aria-pressed")).toBe("false");
+    expect(royalBlueSwatch.querySelector("svg")).toBeNull();
+
+    // Focus and select Royal Blue swatch -> updates aria-pressed, check indicator, and live preview
+    royalBlueSwatch.focus();
+    expect(document.activeElement).toBe(royalBlueSwatch);
+    fireEvent.click(royalBlueSwatch);
+
+    expect(royalBlueSwatch.getAttribute("aria-pressed")).toBe("true");
+    expect(royalBlueSwatch.querySelector("svg")).not.toBeNull();
+    expect(defaultGoldSwatch.getAttribute("aria-pressed")).toBe("false");
+    expect(container.querySelector("#resume-preview").innerHTML).toContain("rgb(29, 78, 216)");
+
+    // Custom color input has descriptive accessible label and updates preview with exact hex value
+    const customPicker = screen.getByLabelText(/choose custom accent color/i);
+    expect(customPicker.getAttribute("type")).toBe("color");
+    fireEvent.change(customPicker, { target: { value: "#123456" } });
+    expect(container.querySelector("#resume-preview").innerHTML).toContain("rgb(18, 52, 86)");
+    expect(royalBlueSwatch.getAttribute("aria-pressed")).toBe("false");
   });
 });

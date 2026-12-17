@@ -1,5 +1,5 @@
-import React, { useState, useContext } from "react";
-import { Type, Layout, Check, Lock } from "lucide-react";
+import React, { useState, useContext, useId } from "react";
+import { Check, Lock } from "lucide-react";
 import Template1 from "./templates/Template1/Template1";
 import Template2 from "./templates/Template2/Template2";
 import Template3 from "./templates/Template3/Template3";
@@ -11,6 +11,8 @@ import Template8 from "./templates/Template8/Template8";
 import Template9 from "./templates/Template9/Template9";
 import { ResumeInfoContext } from "../../context/ResumeInfoContext";
 import { PAGE_MARGIN_MAP } from "../../lib/resumeSchema";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "../ui/tabs";
+import { Label } from "../ui/label";
 
 // ─── Sample data ──────────────────────────────────────────────────────────────
 const SAMPLE = {
@@ -62,6 +64,41 @@ const ACCENT_PRESETS = {
   academic: ["#000000", "#1e293b", "#1e3a8a", "#7f1d1d", "#14532d", "#4c1d95"],
 };
 
+const COLOR_NAMES = {
+  "#f97316": "Ember Orange",
+  "#3b82f6": "Sky Blue",
+  "#8b5cf6": "Violet",
+  "#ec4899": "Rose Pink",
+  "#14b8a6": "Teal",
+  "#1e293b": "Slate Navy",
+  "#7c3aed": "Royal Purple",
+  "#2563eb": "Cobalt Blue",
+  "#be185d": "Berry Magenta",
+  "#0f766e": "Deep Teal",
+  "#b45309": "Warm Amber",
+  "#16a34a": "Forest Green",
+  "#0891b2": "Cyan",
+  "#dc2626": "Crimson Red",
+  "#d97706": "Golden Amber",
+  "#d4a017": "Gold",
+  "#1d4ed8": "Royal Blue",
+  "#be123c": "Ruby Red",
+  "#22c55e": "Emerald Green",
+  "#ea580c": "Burnt Orange",
+  "#1a1a1a": "Charcoal",
+  "#1e3a8a": "Midnight Blue",
+  "#7c2d12": "Rust Brown",
+  "#4c1d95": "Deep Indigo",
+  "#374151": "Graphite",
+  "#000000": "Classic Black",
+  "#7f1d1d": "Burgundy",
+  "#14532d": "Pine Green",
+};
+
+function getColorName(hex) {
+  return COLOR_NAMES[hex?.toLowerCase()] || hex || "Custom";
+}
+
 const FONTS = [
   { id: "arial",     label: "Arial",           value: "Arial, Helvetica, sans-serif" },
   { id: "georgia",   label: "Georgia",         value: "Georgia, serif" },
@@ -79,44 +116,67 @@ const SCALE   = THUMB_W / 794;
 function LiveThumb({ Component, selected, defaultAccent, accentColor }) {
   const color = accentColor || defaultAccent;
   return (
-    <div className="relative overflow-hidden transition-all duration-150" style={{
-      width: THUMB_W, height: THUMB_H, borderRadius: 6,
-      border: `2px solid ${selected ? "#3b82f6" : "#e5e7eb"}`,
-      boxShadow: selected ? "0 0 0 2px #3b82f640" : "0 1px 3px rgba(0,0,0,0.08)",
-      backgroundColor: "white", flexShrink: 0,
-    }}>
-      <div style={{ transformOrigin: "top left", transform: `scale(${SCALE})`, width: 794, pointerEvents: "none", userSelect: "none" }}>
-        <Component data={SAMPLE} accentColor={color} />
+    <span
+      aria-hidden="true"
+      className={`relative block overflow-hidden rounded-md bg-card transition-all duration-150 shrink-0 border-2 ${
+        selected
+          ? "border-primary ring-2 ring-primary/25 shadow-sm"
+          : "border-border shadow-xs group-hover:border-primary/40"
+      }`}
+      style={{ width: THUMB_W, height: THUMB_H }}
+    >
+      <div
+        style={{
+          transformOrigin: "top left",
+          transform: `scale(${SCALE})`,
+          width: 794,
+          pointerEvents: "none",
+          userSelect: "none",
+        }}
+      >
+        {React.createElement(Component, { data: SAMPLE, accentColor: color })}
       </div>
-      <div className="absolute bottom-0 left-0 right-0 flex gap-1 px-2 pb-1.5">
-        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded" style={{ backgroundColor: "#f97316", color: "white" }}>PDF</span>
-        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded" style={{ backgroundColor: "#f97316", color: "white" }}>DOCX</span>
-      </div>
+      <span className="absolute bottom-0 left-0 right-0 flex gap-1 px-2 pb-1.5">
+        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-primary text-primary-foreground">
+          PDF
+        </span>
+        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-primary text-primary-foreground">
+          DOCX
+        </span>
+      </span>
       {selected && (
-        <div className="absolute inset-0 flex items-center justify-center" style={{ backgroundColor: "rgba(59,130,246,0.08)" }}>
-          <div className="w-8 h-8 rounded-full flex items-center justify-center shadow-lg" style={{ backgroundColor: "#3b82f6" }}>
-            <Check size={16} color="white" strokeWidth={3} />
-          </div>
-        </div>
+        <span className="absolute inset-0 flex items-center justify-center bg-primary/10">
+          <span className="w-8 h-8 rounded-full flex items-center justify-center shadow-md bg-primary text-primary-foreground">
+            <Check size={16} strokeWidth={3} aria-hidden="true" />
+          </span>
+        </span>
       )}
-    </div>
+    </span>
   );
 }
 
-function TabBtn({ active, onClick, label }) {
+function Toggle({ id, on, onClick, disabled = false, labelledBy, describedBy }) {
+  const isOn = Boolean(on);
   return (
-    <button onClick={onClick} className="flex-1 py-3 text-sm font-semibold transition-all border-b-2"
-      style={{ color: active ? "#f97316" : "#9ca3af", borderBottomColor: active ? "#f97316" : "transparent", background: "none" }}>
-      {label}
-    </button>
-  );
-}
-
-function Toggle({ on, onClick, disabled = false }) {
-  return (
-    <button onClick={disabled ? undefined : onClick} disabled={disabled} className="relative flex-shrink-0 transition-all duration-200 disabled:opacity-40 disabled:cursor-not-allowed"
-      style={{ width: 40, height: 24, borderRadius: 99, backgroundColor: on && !disabled ? "#f97316" : "#d1d5db", border: "none", cursor: disabled ? "not-allowed" : "pointer" }}>
-      <div className="absolute top-0.5 w-5 h-5 bg-white rounded-full shadow transition-all duration-200" style={{ left: on && !disabled ? 18 : 2 }} />
+    <button
+      id={id}
+      type="button"
+      role="switch"
+      aria-checked={isOn}
+      aria-labelledby={labelledBy}
+      aria-describedby={describedBy}
+      onClick={disabled ? undefined : onClick}
+      disabled={disabled}
+      className={`relative inline-flex h-6 w-10 shrink-0 items-center rounded-full border-2 border-transparent transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card disabled:opacity-45 disabled:cursor-not-allowed ${
+        isOn ? "bg-primary" : "bg-muted-foreground/30"
+      } ${disabled ? "" : "cursor-pointer"}`}
+    >
+      <span
+        aria-hidden="true"
+        className={`pointer-events-none block h-5 w-5 rounded-full bg-card shadow-xs transition-transform duration-200 ${
+          isOn ? "translate-x-4" : "translate-x-0"
+        }`}
+      />
     </button>
   );
 }
@@ -131,6 +191,7 @@ export default function CustomizePanel({ selectedId, onSelectTemplate, accentCol
   const { resumeData, setResumeData } = useContext(ResumeInfoContext);
   const [tab, setTab]             = useState("templates");
   const [filter, setFilter]       = useState("All");
+  const idPrefix                  = useId();
 
   // Derive customization state directly from resumeData so panel always stays in sync
   const selectedFont = FONTS.find(f => f.value === resumeData?.fontFamily)?.id || "arial";
@@ -191,49 +252,106 @@ export default function CustomizePanel({ selectedId, onSelectTemplate, accentCol
   };
 
   const visibleTemplates = filter === "All" ? TEMPLATES : TEMPLATES.filter(t => t.tags.includes(filter));
+  const customColorId = `${idPrefix}-custom-accent-color`;
 
   return (
-    <div className="flex flex-col h-full bg-white">
+    <Tabs value={tab} onValueChange={setTab} className="flex flex-col h-full bg-card gap-0">
       {/* Tab bar */}
-      <div className="flex border-b border-[#fde3c8] flex-shrink-0">
-        <TabBtn active={tab === "templates"} onClick={() => setTab("templates")} label="Template & Colors" />
-        <TabBtn active={tab === "text"}      onClick={() => setTab("text")}      label="Text" />
-        <TabBtn active={tab === "layout"}    onClick={() => setTab("layout")}    label="Layout" />
+      <div className="px-3 pt-2.5 pb-2 border-b border-border flex-shrink-0 bg-card">
+        <TabsList aria-label="Customize resume sections" className="w-full h-9">
+          <TabsTrigger
+            value="templates"
+            onClick={() => setTab("templates")}
+            className="text-xs sm:text-sm font-semibold data-[state=active]:text-primary"
+          >
+            Template & Colors
+          </TabsTrigger>
+          <TabsTrigger
+            value="text"
+            onClick={() => setTab("text")}
+            className="text-xs sm:text-sm font-semibold data-[state=active]:text-primary"
+          >
+            Text
+          </TabsTrigger>
+          <TabsTrigger
+            value="layout"
+            onClick={() => setTab("layout")}
+            className="text-xs sm:text-sm font-semibold data-[state=active]:text-primary"
+          >
+            Layout
+          </TabsTrigger>
+        </TabsList>
       </div>
 
       <div className="flex-1 overflow-y-auto" style={{ scrollbarWidth: "none" }}>
-
         {/* ══ TEMPLATES & COLORS ══ */}
-        {tab === "templates" && (
+        <TabsContent value="templates" className="mt-0">
           <div>
             {/* Accent color row — only shown for templates that support it */}
-            <div className="flex items-start gap-3 px-5 py-4 border-b border-[#fde3c8]">
-              <span className="text-sm font-medium text-stone-600 flex-shrink-0 pt-1">Main color</span>
+            <div className="flex items-start gap-3 px-5 py-4 border-b border-border">
+              <span className="text-sm font-medium text-foreground-secondary flex-shrink-0 pt-1">
+                Main color
+              </span>
               <div className="flex-1">
                 {supportsColor ? (
-                  <div className="flex items-center gap-2 flex-wrap">
+                  <div
+                    role="group"
+                    aria-label="Accent color presets"
+                    className="flex items-center gap-2 flex-wrap"
+                  >
                     {/* Preset swatches */}
-                    {presets.map((c) => (
-                      <button key={c} onClick={() => onAccentChange(c)}
-                        className="relative flex items-center justify-center transition-all hover:scale-110"
-                        style={{ width: 28, height: 28, borderRadius: "50%", backgroundColor: c, border: "none", cursor: "pointer", flexShrink: 0,
-                          boxShadow: effectiveAccent === c ? `0 0 0 2px white, 0 0 0 4px ${c}` : "none" }}>
-                        {effectiveAccent === c && <Check size={12} color="white" strokeWidth={3} />}
-                      </button>
-                    ))}
+                    {presets.map((c) => {
+                      const isSelected = effectiveAccent === c;
+                      const colorName = getColorName(c);
+                      return (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() => onAccentChange(c)}
+                          aria-label={`Select ${colorName} accent color (${c})`}
+                          aria-pressed={isSelected}
+                          title={colorName}
+                          className={`relative flex items-center justify-center rounded-full shrink-0 cursor-pointer transition-transform hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card ${
+                            isSelected ? "ring-2 ring-primary ring-offset-2 ring-offset-card" : ""
+                          }`}
+                          style={{ width: 28, height: 28, backgroundColor: c }}
+                        >
+                          {isSelected && (
+                            <Check size={12} color="white" strokeWidth={3} aria-hidden="true" />
+                          )}
+                        </button>
+                      );
+                    })}
                     {/* Custom color picker */}
-                    <label className="flex items-center justify-center cursor-pointer transition-all hover:scale-110"
-                      style={{ width: 28, height: 28, borderRadius: "50%", border: "2px dashed #d1d5db", backgroundColor: "white", position: "relative", flexShrink: 0 }}>
-                      <input type="color" value={effectiveAccent} onChange={e => onAccentChange(e.target.value)}
-                        style={{ opacity: 0, position: "absolute", width: 0, height: 0 }} />
-                      <div style={{ width: 12, height: 12, borderRadius: "50%", backgroundColor: effectiveAccent }} />
+                    <label
+                      htmlFor={customColorId}
+                      title="Custom accent color"
+                      className="relative flex items-center justify-center w-7 h-7 rounded-full border-2 border-dashed border-border bg-card shrink-0 cursor-pointer transition-transform hover:scale-110 hover:border-primary/60 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-card"
+                    >
+                      <input
+                        id={customColorId}
+                        type="color"
+                        aria-label="Choose custom accent color"
+                        value={effectiveAccent}
+                        onChange={(e) => onAccentChange(e.target.value)}
+                        className="sr-only"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="block w-3 h-3 rounded-full border border-border/60"
+                        style={{ backgroundColor: effectiveAccent }}
+                      />
                     </label>
                   </div>
                 ) : (
                   <div className="flex items-center gap-2">
-                    <div style={{ width: 28, height: 28, borderRadius: "50%", backgroundColor: currentTemplate?.defaultAccent, flexShrink: 0 }} />
-                    <div className="flex items-center gap-1.5 text-xs text-stone-400">
-                      <Lock size={11} />
+                    <div
+                      aria-hidden="true"
+                      className="w-7 h-7 rounded-full shrink-0 border border-border/60"
+                      style={{ backgroundColor: currentTemplate?.defaultAccent }}
+                    />
+                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <Lock size={12} aria-hidden="true" />
                       <span>This template uses a fixed color scheme</span>
                     </div>
                   </div>
@@ -242,136 +360,265 @@ export default function CustomizePanel({ selectedId, onSelectTemplate, accentCol
             </div>
 
             {/* Filter pills */}
-            <div className="flex items-center gap-2 px-5 py-3 flex-wrap border-b border-[#fde3c8]">
-              {FILTER_TAGS.map(tag => (
-                <button key={tag} onClick={() => setFilter(tag)}
-                  className="px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all"
-                  style={{ border: `1.5px solid ${filter === tag ? "#3b82f6" : "#e5e7eb"}`,
-                    backgroundColor: filter === tag ? "#eff6ff" : "white",
-                    color: filter === tag ? "#1d4ed8" : "#374151" }}>
-                  {tag}
-                </button>
-              ))}
+            <div
+              role="group"
+              aria-label="Filter templates"
+              className="flex items-center gap-2 px-5 py-3 flex-wrap border-b border-border"
+            >
+              {FILTER_TAGS.map((tag) => {
+                const isActive = filter === tag;
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => setFilter(tag)}
+                    aria-pressed={isActive}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${
+                      isActive
+                        ? "border-primary bg-primary-soft text-primary-soft-foreground"
+                        : "border-border bg-card text-foreground-secondary hover:bg-secondary hover:text-foreground"
+                    }`}
+                  >
+                    {tag}
+                  </button>
+                );
+              })}
             </div>
 
             {/* Template grid */}
             <div className="p-5">
               <div className="grid grid-cols-2 gap-x-5 gap-y-6">
                 {visibleTemplates.map(({ id, name, Component, defaultAccent, supportsColor: sc }) => {
-                  const thumbAccent = selectedId === id ? (accentColor || defaultAccent) : defaultAccent;
+                  const isSelected = selectedId === id;
                   return (
-                    <div key={id} className="flex flex-col items-start gap-2 cursor-pointer" onClick={() => handleSelectTemplate(id)}>
-                      <div className="flex items-center justify-between w-full">
-                        <p className="text-sm font-semibold text-stone-700">{name}</p>
-                        {!sc && <span className="text-[10px] text-stone-400 flex items-center gap-0.5"><Lock size={9} /> Fixed</span>}
-                      </div>
-                      <LiveThumb Component={Component} selected={selectedId === id} defaultAccent={defaultAccent} accentColor={selectedId === id ? accentColor : null} />
-                    </div>
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => handleSelectTemplate(id)}
+                      aria-pressed={isSelected}
+                      aria-label={`${name} template${!sc ? " (fixed color scheme)" : ""}`}
+                      className="group flex flex-col items-start gap-2 text-left rounded-lg p-1 -m-1 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
+                    >
+                      <span className="flex items-center justify-between w-full">
+                        <span
+                          className={`text-sm font-semibold transition-colors ${
+                            isSelected
+                              ? "text-primary"
+                              : "text-foreground group-hover:text-primary"
+                          }`}
+                        >
+                          {name}
+                        </span>
+                        {!sc && (
+                          <span className="text-[11px] text-muted-foreground flex items-center gap-0.5">
+                            <Lock size={10} aria-hidden="true" /> Fixed
+                          </span>
+                        )}
+                      </span>
+                      <LiveThumb
+                        Component={Component}
+                        selected={isSelected}
+                        defaultAccent={defaultAccent}
+                        accentColor={isSelected ? accentColor : null}
+                      />
+                    </button>
                   );
                 })}
               </div>
             </div>
           </div>
-        )}
+        </TabsContent>
 
         {/* ══ TEXT ══ */}
-        {tab === "text" && (
+        <TabsContent value="text" className="mt-0">
           <div className="p-5 space-y-6">
             <div>
-              <p className="text-xs font-bold text-stone-500 uppercase tracking-wider mb-3">Font Family</p>
-              <div className="space-y-2">
-                {FONTS.map(({ id, label, value }) => (
-                  <button key={id} onClick={() => applyFont(id)}
-                    className="w-full flex items-center justify-between px-4 py-3 rounded-lg border-2 transition-all text-left"
-                    style={{ borderColor: selectedFont === id ? "#f97316" : "#f3f4f6", backgroundColor: selectedFont === id ? "#fff7ed" : "white", fontFamily: value }}>
-                    <span className="text-sm font-medium text-stone-800">{label}</span>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs text-stone-400" style={{ fontFamily: value }}>Aa Bb</span>
-                      {selectedFont === id && <Check size={14} className="text-orange-500" />}
-                    </div>
-                  </button>
-                ))}
+              <p className="text-xs font-semibold text-foreground-secondary uppercase tracking-wider mb-3">
+                Font Family
+              </p>
+              <div role="group" aria-label="Font family" className="space-y-2">
+                {FONTS.map(({ id, label, value }) => {
+                  const isSelected = selectedFont === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => applyFont(id)}
+                      aria-pressed={isSelected}
+                      className={`w-full flex items-center justify-between px-4 py-3 rounded-lg border-2 transition-colors text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${
+                        isSelected
+                          ? "border-primary bg-primary-soft/60"
+                          : "border-border bg-card hover:bg-secondary/60"
+                      }`}
+                      style={{ fontFamily: value }}
+                    >
+                      <span className="text-sm font-medium text-foreground">{label}</span>
+                      <span className="flex items-center gap-2">
+                        <span className="text-xs text-muted-foreground" style={{ fontFamily: value }}>
+                          Aa Bb
+                        </span>
+                        {isSelected && <Check size={14} className="text-primary" aria-hidden="true" />}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
             <div>
-              <p className="text-xs font-bold text-stone-500 uppercase tracking-wider mb-3">Font Size</p>
-              <div className="flex gap-2">
-                {SIZES.map(s => (
-                  <button key={s} onClick={() => applySize(s)}
-                    className="flex-1 py-2 rounded-lg border-1 text-sm font-bold transition-all"
-                    style={{ borderColor: selectedSize === s ? "#f97316" : "#f3f4f6",
-                      backgroundColor: selectedSize === s ? "white" : "white",
-                      color: selectedSize === s ? "#f97316" : "#374151" }}>
-                    {s}
-                  </button>
-                ))}
+              <p className="text-xs font-semibold text-foreground-secondary uppercase tracking-wider mb-3">
+                Font Size
+              </p>
+              <div role="group" aria-label="Font size" className="flex gap-2">
+                {SIZES.map((s) => {
+                  const isSelected = selectedSize === s;
+                  return (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => applySize(s)}
+                      aria-pressed={isSelected}
+                      title={`${s} pt`}
+                      className={`flex-1 py-2 rounded-lg border text-sm font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${
+                        isSelected
+                          ? "border-primary bg-primary-soft text-primary-soft-foreground"
+                          : "border-border bg-card text-foreground-secondary hover:bg-secondary hover:text-foreground"
+                      }`}
+                    >
+                      {s}
+                    </button>
+                  );
+                })}
               </div>
-              <p className="text-xs text-stone-400 mt-2">Base font size in points — applies to resume content</p>
+              <p className="text-xs text-muted-foreground mt-2">
+                Base font size in points — applies to resume content
+              </p>
             </div>
 
             {/* Live preview */}
             <div>
-              <p className="text-xs font-bold text-stone-500 uppercase tracking-wider mb-3">Preview</p>
-              <div className="rounded-lg border border-[#fde3c8] p-4 bg-[#fff7ed]">
-                <p className="font-bold text-stone-800 mb-0.5"
-                  style={{ fontFamily: FONTS.find(f => f.id === selectedFont)?.value, fontSize: `${selectedSize}px` }}>
+              <p className="text-xs font-semibold text-foreground-secondary uppercase tracking-wider mb-3">
+                Preview
+              </p>
+              <div className="rounded-lg border border-primary/20 p-4 bg-primary-soft/50">
+                <p
+                  className="font-bold text-foreground mb-0.5"
+                  style={{
+                    fontFamily: FONTS.find((f) => f.id === selectedFont)?.value,
+                    fontSize: `${selectedSize}px`,
+                  }}
+                >
                   {resumeData?.firstName || "Your"} {resumeData?.lastName || "Name"}
                 </p>
-                <p className="text-stone-500"
-                  style={{ fontFamily: FONTS.find(f => f.id === selectedFont)?.value, fontSize: `${parseInt(selectedSize) - 1}px` }}>
+                <p
+                  className="text-foreground-secondary"
+                  style={{
+                    fontFamily: FONTS.find((f) => f.id === selectedFont)?.value,
+                    fontSize: `${parseInt(selectedSize, 10) - 1}px`,
+                  }}
+                >
                   {resumeData?.role || "Your Role"} · {resumeData?.email || "email@example.com"}
                 </p>
-                <p className="text-stone-600 mt-1 line-clamp-2"
-                  style={{ fontFamily: FONTS.find(f => f.id === selectedFont)?.value, fontSize: `${parseInt(selectedSize) - 1}px` }}>
-                  {resumeData?.summary ? resumeData.summary.replace(/<[^>]+>/g, "").slice(0, 120) + "…" : "Your professional summary will appear here."}
+                <p
+                  className="text-muted-foreground mt-1 line-clamp-2"
+                  style={{
+                    fontFamily: FONTS.find((f) => f.id === selectedFont)?.value,
+                    fontSize: `${parseInt(selectedSize, 10) - 1}px`,
+                  }}
+                >
+                  {resumeData?.summary
+                    ? resumeData.summary.replace(/<[^>]+>/g, "").slice(0, 120) + "…"
+                    : "Your professional summary will appear here."}
                 </p>
               </div>
             </div>
           </div>
-        )}
+        </TabsContent>
 
         {/* ══ LAYOUT ══ */}
-        {tab === "layout" && (
+        <TabsContent value="layout" className="mt-0">
           <div className="p-5 space-y-6">
             <div>
-              <p className="text-xs font-bold text-stone-500 uppercase tracking-wider mb-3">Section Options</p>
+              <p className="text-xs font-semibold text-foreground-secondary uppercase tracking-wider mb-3">
+                Section Options
+              </p>
               <div className="space-y-2">
                 {[
                   { key: "hideSkillLevel", label: "Hide skill level bars",     desc: "Show only skill names without bars", supported: true },
                   { key: "compactSpacing", label: "Compact spacing",           desc: "Reduce gaps between sections",       supported: true },
                   { key: "showPhoto",      label: "Include photo placeholder", desc: supportsPhoto ? "Add a photo area to the header" : "Not supported by this template", supported: supportsPhoto },
                   { key: "twoColumn",      label: "Two-column skills",         desc: supportsTwoColumnSkills ? "Display skills in 2 columns" : "Not supported by sidebar templates", supported: supportsTwoColumnSkills },
-                ].map(({ key, label, desc, supported }) => (
-                  <div key={key} className="flex items-center justify-between px-4 py-3 rounded-lg border-2 transition-all"
-                    style={{ borderColor: supported && layout[key] ? "#f97316" : "#f3f4f6", backgroundColor: supported && layout[key] ? "#fff7ed" : "white", opacity: supported ? 1 : 0.6 }}>
-                    <div>
-                      <p className="text-sm font-semibold text-stone-800">{label}</p>
-                      <p className="text-xs text-stone-400">{desc}</p>
+                ].map(({ key, label, desc, supported }) => {
+                  const switchId = `${idPrefix}-toggle-${key}`;
+                  const labelId = `${idPrefix}-label-${key}`;
+                  const descId = `${idPrefix}-desc-${key}`;
+                  const isActive = supported && layout[key];
+
+                  return (
+                    <div
+                      key={key}
+                      className={`flex items-center justify-between gap-3 px-4 py-3 rounded-lg border-2 transition-colors ${
+                        isActive
+                          ? "border-primary/40 bg-primary-soft/60"
+                          : "border-border bg-card"
+                      } ${supported ? "" : "opacity-65"}`}
+                    >
+                      <div>
+                        <Label
+                          id={labelId}
+                          htmlFor={switchId}
+                          className={`text-sm font-semibold text-foreground ${
+                            supported ? "cursor-pointer" : "cursor-not-allowed"
+                          }`}
+                        >
+                          {label}
+                        </Label>
+                        <p id={descId} className="text-xs text-muted-foreground mt-0.5">
+                          {desc}
+                        </p>
+                      </div>
+                      <Toggle
+                        id={switchId}
+                        on={layout[key]}
+                        disabled={!supported}
+                        labelledBy={labelId}
+                        describedBy={descId}
+                        onClick={() => toggleLayout(key)}
+                      />
                     </div>
-                    <Toggle on={layout[key]} disabled={!supported} onClick={() => toggleLayout(key)} />
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
 
             <div>
-              <p className="text-xs font-bold text-stone-500 uppercase tracking-wider mb-3">Page Margins</p>
-              <div className="grid grid-cols-3 gap-2">
-                {["Narrow", "Normal", "Wide"].map(m => (
-                  <button key={m} onClick={() => handleMarginChange(m)}
-                    className="py-2.5 rounded-lg border-2 text-xs font-semibold transition-all"
-                    style={{ borderColor: margin === m ? "#f97316" : "#e5e7eb",
-                      backgroundColor: margin === m ? "#fff7ed" : "white",
-                      color: margin === m ? "#f97316" : "#374151" }}>
-                    {m}
-                  </button>
-                ))}
+              <p className="text-xs font-semibold text-foreground-secondary uppercase tracking-wider mb-3">
+                Page Margins
+              </p>
+              <div role="group" aria-label="Page margins" className="grid grid-cols-3 gap-2">
+                {["Narrow", "Normal", "Wide"].map((m) => {
+                  const isSelected = margin === m;
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => handleMarginChange(m)}
+                      aria-pressed={isSelected}
+                      className={`py-2.5 rounded-lg border-2 text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${
+                        isSelected
+                          ? "border-primary bg-primary-soft text-primary-soft-foreground"
+                          : "border-border bg-card text-foreground-secondary hover:bg-secondary hover:text-foreground"
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
-        )}
+        </TabsContent>
       </div>
-    </div>
+    </Tabs>
   );
 }

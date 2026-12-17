@@ -147,6 +147,8 @@ const SummaryStep = () => {
         <RichTextEditor
           value={resumeData?.summary}
           onChange={(content) => handleInputChange("summary", content)}
+          ariaLabelledBy={summaryLabelId}
+          placeholder="Write a concise summary of your experience and key strengths..."
         />
       </div>
 

@@ -1,45 +1,275 @@
-import React, { useRef } from "react";
-import { useEffect, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { Bold, Italic, Underline, List, Link, Undo, Redo } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { sanitizeHtml } from "@/lib/sanitizeHtml";
 
-function RichTextEditor({ value, onChange }) {
-  const editorRef = useRef(null);
-  const [active, setActive] = useState({});
-  const [isFocused, setIsFocused] = useState(false);
+const ALLOWED_LINK_PROTOCOLS = new Set(["https:", "http:", "mailto:"]);
+const CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/; // eslint-disable-line no-control-regex
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-  const formatText = (command) => {
-    editorRef.current.focus();
-    document.execCommand(command, false, null);
-    updateActiveFormats();
+function safeQueryCommandState(command) {
+  try {
+    return typeof document.queryCommandState === "function"
+      ? Boolean(document.queryCommandState(command))
+      : false;
+  } catch {
+    return false;
+  }
+}
+
+function safeExecCommand(command, valueArg = null) {
+  try {
+    if (typeof document.execCommand === "function") {
+      return Boolean(document.execCommand(command, false, valueArg));
+    }
+  } catch {
+    // Ignore unsupported execCommand environments
+  }
+  return false;
+}
+
+function isHtmlEmpty(html) {
+  if (!html || typeof html !== "string") return true;
+  const stripped = html
+    .replace(/<br\s*\/?>/gi, "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/<[^>]+>/g, "")
+    .trim();
+  return stripped.length === 0;
+}
+
+function validateLinkUrl(rawValue) {
+  if (typeof rawValue !== "string") {
+    return { valid: false, error: "Please enter a valid link starting with https://, http://, or mailto:." };
+  }
+
+  const trimmed = rawValue.trim();
+  if (!trimmed) {
+    return { valid: false, error: "Please enter a link destination." };
+  }
+
+  if (CONTROL_CHAR_REGEX.test(trimmed) || /\s/.test(trimmed)) {
+    return { valid: false, error: "Link URL cannot contain spaces or control characters." };
+  }
+
+  if (trimmed.startsWith("//")) {
+    return { valid: false, error: "Please include an explicit protocol (https://, http://, or mailto:)." };
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { valid: false, error: "Enter a valid URL starting with https://, http://, or mailto:." };
+  }
+
+  const protocol = parsed.protocol.toLowerCase();
+  if (!ALLOWED_LINK_PROTOCOLS.has(protocol)) {
+    return { valid: false, error: "Unsupported or unsafe link protocol. Use https://, http://, or mailto:." };
+  }
+
+  if (protocol === "https:" || protocol === "http:") {
+    if (!/^https?:\/\//i.test(trimmed) || !parsed.hostname) {
+      return { valid: false, error: "Enter a valid web address starting with https:// or http://." };
+    }
+    return { valid: true, url: trimmed };
+  }
+
+  // mailto:
+  const emailPart = trimmed.slice("mailto:".length).split("?")[0].trim();
+  if (!EMAIL_REGEX.test(emailPart)) {
+    return { valid: false, error: "Enter a valid email link, e.g. mailto:name@example.com." };
+  }
+
+  return { valid: true, url: trimmed };
+}
+
+function hardenEditorLinks(container) {
+  if (!container) return;
+  const anchors = container.querySelectorAll("a[href]");
+  for (const anchor of anchors) {
+    const href = anchor.getAttribute("href") || "";
+    if (/^https?:/i.test(href)) {
+      anchor.setAttribute("target", "_blank");
+      anchor.setAttribute("rel", "noopener noreferrer");
+    }
+  }
+}
+
+function RichTextEditor({
+  value,
+  onChange,
+  id,
+  ariaLabel,
+  ariaLabelledBy,
+  placeholder = "Write your description here...",
+}) {
+  const editorRef = useRef(null);
+  const linkBtnRef = useRef(null);
+  const linkInputRef = useRef(null);
+  const savedRangeRef = useRef(null);
+  const isInitialized = useRef(false);
+  const lastEmittedHtmlRef = useRef(sanitizeHtml(value || ""));
+
+  const generatedId = useId();
+  const editorId = id || `${generatedId}-editor`;
+  const linkPanelId = `${generatedId}-link-panel`;
+  const linkInputId = `${generatedId}-link-url`;
+  const linkErrorId = `${generatedId}-link-error`;
+
+  const [active, setActive] = useState({
+    bold: false,
+    italic: false,
+    underline: false,
+    ul: false,
+  });
+  const [isFocused, setIsFocused] = useState(false);
+  const [isEmpty, setIsEmpty] = useState(() => isHtmlEmpty(value || ""));
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [linkUrl, setLinkUrl] = useState("");
+  const [linkError, setLinkError] = useState("");
+
+  const syncEmptyState = () => {
+    setIsEmpty(isHtmlEmpty(editorRef.current?.innerHTML || ""));
   };
 
   const updateActiveFormats = () => {
     setActive({
-      bold: document.queryCommandState("bold"),
-      italic: document.queryCommandState("italic"),
-      underline: document.queryCommandState("underline"),
-      ul: document.queryCommandState("insertUnorderedList"),
+      bold: safeQueryCommandState("bold"),
+      italic: safeQueryCommandState("italic"),
+      underline: safeQueryCommandState("underline"),
+      ul: safeQueryCommandState("insertUnorderedList"),
     });
   };
 
-  const insertLink = () => {
-    const url = prompt("Enter the URL");
-    if (url) {
-      editorRef.current.focus();
-      document.execCommand("createLink", false, url);
-      updateActiveFormats();
+  const emitChangeIfNeeded = () => {
+    if (!editorRef.current) return;
+    const nextHtml = editorRef.current.innerHTML;
+    setIsEmpty(isHtmlEmpty(nextHtml));
+    if (nextHtml === lastEmittedHtmlRef.current) return;
+    lastEmittedHtmlRef.current = nextHtml;
+    if (typeof onChange === "function") {
+      onChange(nextHtml);
     }
   };
 
+  const formatText = (command) => {
+    if (!editorRef.current) return;
+    editorRef.current.focus();
+    safeExecCommand(command, null);
+    emitChangeIfNeeded();
+    updateActiveFormats();
+  };
+
+  const captureSelectionRange = () => {
+    if (typeof window === "undefined" || !editorRef.current) return null;
+    const selection = window.getSelection?.();
+    if (!selection || selection.rangeCount === 0) return null;
+    const range = selection.getRangeAt(0);
+    if (!editorRef.current.contains(range.commonAncestorContainer)) return null;
+    return range.cloneRange();
+  };
+
+  const restoreSelectionRange = () => {
+    if (typeof window === "undefined" || !editorRef.current) return null;
+    const range = savedRangeRef.current;
+    if (!range || !editorRef.current.contains(range.commonAncestorContainer)) return null;
+    const selection = window.getSelection?.();
+    if (!selection) return range;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return range;
+  };
+
+  const handleToggleLinkPanel = () => {
+    if (linkOpen) {
+      setLinkOpen(false);
+      setLinkUrl("");
+      setLinkError("");
+      savedRangeRef.current = null;
+      return;
+    }
+    savedRangeRef.current = captureSelectionRange();
+    setLinkUrl("");
+    setLinkError("");
+    setLinkOpen(true);
+  };
+
+  const handleCancelLink = () => {
+    setLinkOpen(false);
+    setLinkUrl("");
+    setLinkError("");
+    savedRangeRef.current = null;
+    linkBtnRef.current?.focus();
+  };
+
+  const handleInsertLink = () => {
+    const validation = validateLinkUrl(linkUrl);
+    if (!validation.valid) {
+      setLinkError(validation.error);
+      linkInputRef.current?.focus();
+      return;
+    }
+
+    const editor = editorRef.current;
+    if (!editor) return;
+
+    editor.focus();
+    const restoredRange = restoreSelectionRange();
+    const htmlBefore = editor.innerHTML;
+
+    if (restoredRange && !restoredRange.collapsed) {
+      safeExecCommand("createLink", validation.url);
+    }
+
+    if (editor.innerHTML === htmlBefore) {
+      const anchor = document.createElement("a");
+      anchor.setAttribute("href", validation.url);
+      if (/^https?:/i.test(validation.url)) {
+        anchor.setAttribute("target", "_blank");
+        anchor.setAttribute("rel", "noopener noreferrer");
+      }
+
+      if (restoredRange && !restoredRange.collapsed) {
+        const extracted = restoredRange.extractContents();
+        anchor.appendChild(extracted);
+        restoredRange.insertNode(anchor);
+      } else if (restoredRange && editor.contains(restoredRange.commonAncestorContainer)) {
+        anchor.textContent = validation.url;
+        restoredRange.insertNode(anchor);
+      } else {
+        anchor.textContent = validation.url;
+        editor.appendChild(anchor);
+      }
+    }
+
+    hardenEditorLinks(editor);
+    emitChangeIfNeeded();
+    updateActiveFormats();
+
+    setLinkOpen(false);
+    setLinkUrl("");
+    setLinkError("");
+    savedRangeRef.current = null;
+    editor.focus();
+  };
+
   const handleInput = () => {
-    onChange(editorRef.current.innerHTML);
+    emitChangeIfNeeded();
     updateActiveFormats();
   };
 
   useEffect(() => {
+    if (linkOpen) {
+      linkInputRef.current?.focus();
+    }
+  }, [linkOpen]);
+
+  useEffect(() => {
     const editor = editorRef.current;
+    if (!editor) return undefined;
 
     editor.addEventListener("keyup", updateActiveFormats);
     editor.addEventListener("mouseup", updateActiveFormats);
@@ -50,8 +280,6 @@ function RichTextEditor({ value, onChange }) {
     };
   }, []);
 
-  const isInitialized = useRef(false);
-
   useEffect(() => {
     if (!editorRef.current) return;
 
@@ -61,53 +289,187 @@ function RichTextEditor({ value, onChange }) {
       editorRef.current.innerHTML = safeValue;
       isInitialized.current = true;
     }
+    lastEmittedHtmlRef.current = editorRef.current.innerHTML;
+    syncEmptyState();
   }, [value]);
+
+  const fallbackAriaLabel = !ariaLabelledBy ? ariaLabel || "Rich text editor" : undefined;
 
   return (
     <div className="editor-container">
-      {/* <div className="toolbar">
-        <button onClick={() => formatText("bold")}>B</button>
-        <button onClick={() => formatText("italic")}>I</button>
-        <button onClick={() => formatText("underline")}>U</button>
-        <button onClick={() => formatText("insertUnorderedList")}>• List</button>
-      </div> */}
-
-      <div className="flex flex-wrap gap-0.5 p-1.5 bg-[#fff7ed] border border-[#fde3c8] border-b-0 rounded-t-[var(--radius)]">
-        <Button type="button" variant={active.bold ? "secondary" : "ghost"} size="icon-sm" onClick={() => formatText("bold")} title="Bold (Ctrl+B)">
-          <Bold size={14} />
+      <div
+        role="toolbar"
+        aria-label="Text formatting"
+        className="flex flex-wrap items-center gap-0.5 p-1.5 bg-primary-soft/60 border border-input border-b-0 rounded-t-[var(--radius)]"
+      >
+        <Button
+          type="button"
+          variant={active.bold ? "warm" : "ghost"}
+          size="icon-sm"
+          onClick={() => formatText("bold")}
+          aria-label="Bold"
+          aria-pressed={Boolean(active.bold)}
+          title="Bold (Ctrl+B)"
+        >
+          <Bold size={14} aria-hidden="true" />
         </Button>
-        <Button type="button" variant={active.italic ? "secondary" : "ghost"} size="icon-sm" onClick={() => formatText("italic")} title="Italic (Ctrl+I)">
-          <Italic size={14} />
+        <Button
+          type="button"
+          variant={active.italic ? "warm" : "ghost"}
+          size="icon-sm"
+          onClick={() => formatText("italic")}
+          aria-label="Italic"
+          aria-pressed={Boolean(active.italic)}
+          title="Italic (Ctrl+I)"
+        >
+          <Italic size={14} aria-hidden="true" />
         </Button>
-        <Button type="button" variant={active.underline ? "secondary" : "ghost"} size="icon-sm" onClick={() => formatText("underline")} title="Underline (Ctrl+U)">
-          <Underline size={14} />
+        <Button
+          type="button"
+          variant={active.underline ? "warm" : "ghost"}
+          size="icon-sm"
+          onClick={() => formatText("underline")}
+          aria-label="Underline"
+          aria-pressed={Boolean(active.underline)}
+          title="Underline (Ctrl+U)"
+        >
+          <Underline size={14} aria-hidden="true" />
         </Button>
-        <div className="w-px bg-[#fde3c8] mx-0.5 self-stretch"></div>
-        <Button type="button" variant={active.ul ? "secondary" : "ghost"} size="icon-sm" onClick={() => formatText("insertUnorderedList")} title="Bullet List">
-          <List size={14} />
+        <div role="separator" aria-orientation="vertical" className="w-px bg-border mx-0.5 self-stretch" />
+        <Button
+          type="button"
+          variant={active.ul ? "warm" : "ghost"}
+          size="icon-sm"
+          onClick={() => formatText("insertUnorderedList")}
+          aria-label="Bullet list"
+          aria-pressed={Boolean(active.ul)}
+          title="Bullet List"
+        >
+          <List size={14} aria-hidden="true" />
         </Button>
-        <Button type="button" variant="ghost" size="icon-sm" onClick={() => insertLink()} title="Insert Link">
-          <Link size={14} />
+        <Button
+          ref={linkBtnRef}
+          type="button"
+          variant={linkOpen ? "warm" : "ghost"}
+          size="icon-sm"
+          onClick={handleToggleLinkPanel}
+          aria-label="Insert link"
+          aria-expanded={linkOpen}
+          aria-controls={linkPanelId}
+          title="Insert Link"
+        >
+          <Link size={14} aria-hidden="true" />
         </Button>
-        <div className="w-px bg-[#fde3c8] mx-0.5 self-stretch"></div>
-        <Button type="button" variant="ghost" size="icon-sm" onClick={() => formatText("undo")} title="Undo (Ctrl+Z)">
-          <Undo size={14} />
+        <div role="separator" aria-orientation="vertical" className="w-px bg-border mx-0.5 self-stretch" />
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          onClick={() => formatText("undo")}
+          aria-label="Undo"
+          title="Undo (Ctrl+Z)"
+        >
+          <Undo size={14} aria-hidden="true" />
         </Button>
-        <Button type="button" variant="ghost" size="icon-sm" onClick={() => formatText("redo")} title="Redo (Ctrl+Y)">
-          <Redo size={14} />
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          onClick={() => formatText("redo")}
+          aria-label="Redo"
+          title="Redo (Ctrl+Y)"
+        >
+          <Redo size={14} aria-hidden="true" />
         </Button>
       </div>
 
-      <div
-        ref={editorRef}
-        contentEditable
-        className={`editor border text-justify border-[#fde3c8] rounded-b-[var(--radius)] p-3 min-h-[100px] outline-none transition-[border-color,box-shadow] ${isFocused ? "border-[#f97316] ring-2 ring-[#f97316]/20" : ""}`}
-        onFocus={() => setIsFocused(true)}
-        onBlur={() => setIsFocused(false)}
-        onInput={handleInput}
-        suppressContentEditableWarning
-      ></div>
+      {linkOpen && (
+        <div
+          id={linkPanelId}
+          className="px-3 py-2.5 bg-card border-x border-t border-input space-y-2"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-end gap-2">
+            <div className="flex-1 space-y-1">
+              <Label htmlFor={linkInputId} className="text-xs font-medium text-foreground">
+                Link URL
+              </Label>
+              <Input
+                ref={linkInputRef}
+                id={linkInputId}
+                type="url"
+                value={linkUrl}
+                onChange={(e) => {
+                  setLinkUrl(e.target.value);
+                  if (linkError) setLinkError("");
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleInsertLink();
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    handleCancelLink();
+                  }
+                }}
+                placeholder="https://example.com or mailto:you@example.com"
+                aria-invalid={linkError ? "true" : undefined}
+                aria-describedby={linkError ? linkErrorId : undefined}
+                className="h-8 text-xs"
+              />
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Button type="button" size="xs" onClick={handleInsertLink}>
+                Insert
+              </Button>
+              <Button type="button" variant="ghost" size="xs" onClick={handleCancelLink}>
+                Cancel
+              </Button>
+            </div>
+          </div>
+          {linkError && (
+            <p
+              id={linkErrorId}
+              role="alert"
+              className="text-xs text-destructive-soft-foreground bg-destructive-soft border border-destructive/25 rounded-md px-2.5 py-1"
+            >
+              {linkError}
+            </p>
+          )}
+        </div>
+      )}
+
+      <div className="relative">
+        {isEmpty && placeholder && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none select-none absolute top-3 left-3 right-3 text-sm text-muted-foreground"
+          >
+            {placeholder}
+          </span>
+        )}
+        <div
+          id={editorId}
+          ref={editorRef}
+          role="textbox"
+          aria-multiline="true"
+          aria-labelledby={ariaLabelledBy || undefined}
+          aria-label={fallbackAriaLabel}
+          aria-placeholder={placeholder || undefined}
+          contentEditable
+          className={`editor border text-justify bg-card text-foreground text-sm border-input rounded-b-[var(--radius)] p-3 min-h-[100px] outline-none transition-[border-color,box-shadow] focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-ring/30 ${
+            isFocused ? "border-primary ring-2 ring-ring/30" : ""
+          }`}
+          onFocus={() => {
+            setIsFocused(true);
+            updateActiveFormats();
+          }}
+          onBlur={() => setIsFocused(false)}
+          onInput={handleInput}
+          suppressContentEditableWarning
+        ></div>
+      </div>
     </div>
   );
 }
+
 export default RichTextEditor;

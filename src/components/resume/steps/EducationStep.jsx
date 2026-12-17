@@ -99,6 +99,7 @@ const EducationStep = () => {
         const schoolId = `${fieldBase}-school`;
         const locationId = `${fieldBase}-location`;
         const graduationDateId = `${fieldBase}-graduation-date`;
+        const descriptionLabelId = `${fieldBase}-description-label`;
 
         return (
           <div
@@ -200,7 +201,10 @@ const EducationStep = () => {
                 </div>
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <Label className="text-xs">Description</Label>
+                    <Label id={descriptionLabelId} className="text-xs">
+                      Description{" "}
+                      <span className="sr-only">{`for ${entryName}`}</span>
+                    </Label>
                     <Button
                       type="button"
                       variant="secondary"
@@ -219,6 +223,8 @@ const EducationStep = () => {
                   <RichTextEditor
                     value={edu.description || ""}
                     onChange={(val) => updateEducation(entryKey, index, hasId, "description", val)}
+                    ariaLabelledBy={descriptionLabelId}
+                    placeholder="Highlight coursework, honors, or academic achievements..."
                   />
                 </div>
               </div>

@@ -124,6 +124,7 @@ const ProjectStep = () => {
         const startDateId = `${fieldBase}-start-date`;
         const endDateId = `${fieldBase}-end-date`;
         const currentId = `${fieldBase}-current`;
+        const descriptionLabelId = `${fieldBase}-description-label`;
 
         return (
           <div
@@ -258,7 +259,10 @@ const ProjectStep = () => {
                 </div>
                 <div>
                   <div className="flex items-center justify-between mb-2">
-                    <Label className="text-xs">Description</Label>
+                    <Label id={descriptionLabelId} className="text-xs">
+                      Description{" "}
+                      <span className="sr-only">{`for ${entryName}`}</span>
+                    </Label>
                     <Button
                       type="button"
                       variant="ai"
@@ -276,6 +280,8 @@ const ProjectStep = () => {
                   <RichTextEditor
                     value={proj.description || ""}
                     onChange={(val) => updateProject(entryKey, index, hasId, "description", val)}
+                    ariaLabelledBy={descriptionLabelId}
+                    placeholder="Describe what you built, technologies used, and measurable impact..."
                   />
                 </div>
               </div>

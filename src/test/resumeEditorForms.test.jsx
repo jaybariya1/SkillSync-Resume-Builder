@@ -25,6 +25,7 @@ import ExperienceStep from "../components/resume/steps/ExperienceStep";
 import EducationStep from "../components/resume/steps/EducationStep";
 import ProjectStep from "../components/resume/steps/ProjectStep";
 import SkillsStep from "../components/resume/steps/SkillsStep";
+import RichTextEditor from "../components/resume/TextEditor";
 import { ToastProvider } from "../components/ui/toast.jsx";
 
 function ContextSeed({ initialPatch, onState }) {
@@ -987,5 +988,289 @@ describe("SkillsStep — legacy string/mixed/malformed compatibility, hide-level
     expect(hideSwitch.getAttribute("aria-checked")).toBe("false");
     expect(latestData.hideSkillLevel).toBe(false);
     expect(screen.getByRole("group", { name: /proficiency level for typescript/i })).toBeTruthy();
+  });
+});
+
+describe("RichTextEditor (TextEditor) — accessibility, formatting onChange propagation & safe link insertion", () => {
+  it("exposes textbox/multiline semantics, connects labels across Summary, Experience, Education & Project steps, and produces unique IDs across multiple instances", () => {
+    render(
+      <StepStateProvider
+        initialData={{
+          role: "Principal Engineer",
+          summary: "<p>Seasoned architect.</p>",
+          experience: [
+            { id: "e1", title: "Staff Engineer", company: "Acme", description: "<p>Built APIs</p>" },
+            { id: "e2", title: "Senior Engineer", company: "Globex", description: "<p>Led team</p>" },
+          ],
+          education: [
+            { id: "ed1", degree: "B.S. CS", school: "MIT", description: "<p>Honors</p>" },
+          ],
+          project: [
+            { id: "p1", title: "SkillSync", tech: "React", description: "<p>AI builder</p>" },
+          ],
+          skills: [],
+        }}
+      >
+        <SummaryStep />
+        <ExperienceStep />
+        <EducationStep />
+        <ProjectStep />
+      </StepStateProvider>
+    );
+
+    const summaryEditor = screen.getByRole("textbox", { name: /^summary$/i });
+    const expEditor1 = screen.getByRole("textbox", { name: /description for staff engineer at acme/i });
+    const expEditor2 = screen.getByRole("textbox", { name: /description for senior engineer at globex/i });
+    const eduEditor = screen.getByRole("textbox", { name: /description for b\.s\. cs/i });
+    const projEditor = screen.getByRole("textbox", { name: /description for skillsync/i });
+
+    const editors = [summaryEditor, expEditor1, expEditor2, eduEditor, projEditor];
+    const editorIds = [];
+    const labelIds = [];
+
+    for (const ed of editors) {
+      expect(ed.getAttribute("aria-multiline")).toBe("true");
+      expect(ed.getAttribute("contenteditable")).toBe("true");
+      expect(ed.getAttribute("aria-placeholder")).toBeTruthy();
+      expect(ed.className).toContain("focus-visible:ring-2");
+
+      const id = ed.getAttribute("id");
+      const labelledBy = ed.getAttribute("aria-labelledby");
+      expect(id).toBeTruthy();
+      expect(labelledBy).toBeTruthy();
+      expect(document.getElementById(labelledBy)).toBeTruthy();
+
+      editorIds.push(id);
+      labelIds.push(labelledBy);
+    }
+
+    // Multiple editor instances must never share duplicate IDs or label IDs
+    expect(new Set(editorIds).size).toBe(editors.length);
+    expect(new Set(labelIds).size).toBe(editors.length);
+  });
+
+  it("exposes accessible toolbar semantics, aria-pressed toggle states, hidden icons, and never submits an enclosing form", () => {
+    const onSubmit = vi.fn((e) => e.preventDefault());
+    const originalQueryCommandState = document.queryCommandState;
+    const originalExecCommand = document.execCommand;
+    let isBold = false;
+
+    document.queryCommandState = vi.fn((cmd) => (cmd === "bold" ? isBold : false));
+    document.execCommand = vi.fn((cmd) => {
+      if (cmd === "bold") {
+        isBold = !isBold;
+        return true;
+      }
+      return false;
+    });
+
+    try {
+      render(
+        <form onSubmit={onSubmit}>
+          <RichTextEditor value="<p>Hello</p>" onChange={vi.fn()} ariaLabel="Resume notes" />
+        </form>
+      );
+
+      const toolbar = screen.getByRole("toolbar", { name: /text formatting/i });
+      const boldBtn = within(toolbar).getByRole("button", { name: /^bold$/i });
+      const italicBtn = within(toolbar).getByRole("button", { name: /^italic$/i });
+      const underlineBtn = within(toolbar).getByRole("button", { name: /^underline$/i });
+      const listBtn = within(toolbar).getByRole("button", { name: /^bullet list$/i });
+      const linkBtn = within(toolbar).getByRole("button", { name: /^insert link$/i });
+      const undoBtn = within(toolbar).getByRole("button", { name: /^undo$/i });
+      const redoBtn = within(toolbar).getByRole("button", { name: /^redo$/i });
+
+      for (const btn of [boldBtn, italicBtn, underlineBtn, listBtn, linkBtn, undoBtn, redoBtn]) {
+        expect(btn.getAttribute("type")).toBe("button");
+        expect(btn.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+      }
+
+      // Toggle formatting controls expose aria-pressed
+      expect(boldBtn.getAttribute("aria-pressed")).toBe("false");
+      expect(italicBtn.getAttribute("aria-pressed")).toBe("false");
+      expect(underlineBtn.getAttribute("aria-pressed")).toBe("false");
+      expect(listBtn.getAttribute("aria-pressed")).toBe("false");
+
+      fireEvent.click(boldBtn);
+      expect(boldBtn.getAttribute("aria-pressed")).toBe("true");
+      expect(onSubmit).not.toHaveBeenCalled();
+
+      fireEvent.click(undoBtn);
+      fireEvent.click(redoBtn);
+      expect(onSubmit).not.toHaveBeenCalled();
+    } finally {
+      document.queryCommandState = originalQueryCommandState;
+      document.execCommand = originalExecCommand;
+    }
+  });
+
+  it("propagates formatting commands through onChange exactly once without duplicates and skips unchanged no-op commands", () => {
+    const onChange = vi.fn();
+    let latestData = null;
+    const originalExecCommand = document.execCommand;
+    const originalQueryCommandState = document.queryCommandState;
+
+    document.queryCommandState = vi.fn(() => false);
+    document.execCommand = vi.fn((cmd) => {
+      const active = document.activeElement;
+      if (cmd === "bold" && active?.getAttribute("role") === "textbox") {
+        active.innerHTML = "<p><strong>Hello</strong></p>";
+        return true;
+      }
+      if (cmd === "italic" && active?.getAttribute("role") === "textbox") {
+        // Simulate a browser that ALSO dispatches a synchronous input event inside execCommand
+        active.innerHTML = "<p><em><strong>Hello</strong></em></p>";
+        fireEvent.input(active);
+        return true;
+      }
+      // Undo simulates a no-op command that does not change DOM HTML
+      return false;
+    });
+
+    try {
+      render(
+        <StepStateProvider
+          initialData={{ role: "Engineer", summary: "<p>Hello</p>", skills: [], experience: [] }}
+          onState={(d) => {
+            latestData = d;
+          }}
+        >
+          <RichTextEditor
+            value="<p>Hello</p>"
+            onChange={(html) => {
+              onChange(html);
+            }}
+            ariaLabel="Standalone editor"
+          />
+          <SummaryStep />
+        </StepStateProvider>
+      );
+
+      // 1. Standalone editor: Bold (no native input event) -> invokes onChange exactly once
+      const toolbars = screen.getAllByRole("toolbar", { name: /text formatting/i });
+      fireEvent.click(within(toolbars[0]).getByRole("button", { name: /^bold$/i }));
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenLastCalledWith("<p><strong>Hello</strong></p>");
+
+      // 2. Italic (fires native input event + post-command check) -> still invokes onChange only once (no duplicate)
+      fireEvent.click(within(toolbars[0]).getByRole("button", { name: /^italic$/i }));
+      expect(onChange).toHaveBeenCalledTimes(2);
+      expect(onChange).toHaveBeenLastCalledWith("<p><em><strong>Hello</strong></em></p>");
+
+      // 3. No-op Undo (DOM unchanged) -> zero extra callbacks
+      fireEvent.click(within(toolbars[0]).getByRole("button", { name: /^undo$/i }));
+      expect(onChange).toHaveBeenCalledTimes(2);
+
+      // 4. Real SummaryStep integration: formatting propagates into resumeData.summary (autosave state)
+      fireEvent.click(within(toolbars[1]).getByRole("button", { name: /^bold$/i }));
+      expect(latestData.summary).toBe("<p><strong>Hello</strong></p>");
+    } finally {
+      document.execCommand = originalExecCommand;
+      document.queryCommandState = originalQueryCommandState;
+    }
+  });
+
+  it("replaces window.prompt with inline safe link insertion: accepts https/http/mailto, rejects unsafe/malformed URLs, supports Cancel/Escape/Enter, and triggers onChange", () => {
+    const promptSpy = vi.spyOn(window, "prompt").mockImplementation(() => "https://should-not-be-used.example");
+    const onChange = vi.fn();
+    const onFormSubmit = vi.fn((e) => e.preventDefault());
+
+    try {
+      render(
+        <form onSubmit={onFormSubmit}>
+          <RichTextEditor value="<p>Portfolio: </p>" onChange={onChange} ariaLabel="Project notes" />
+        </form>
+      );
+
+      const editor = screen.getByRole("textbox", { name: /project notes/i });
+      const insertLinkBtn = screen.getByRole("button", { name: /^insert link$/i });
+
+      // Opening inline link bar does NOT call window.prompt and focuses Link URL input
+      fireEvent.click(insertLinkBtn);
+      expect(promptSpy).not.toHaveBeenCalled();
+      expect(insertLinkBtn.getAttribute("aria-expanded")).toBe("true");
+      const urlInput = screen.getByLabelText(/link url/i);
+      expect(document.activeElement).toBe(urlInput);
+
+      // Cancel closes panel and restores focus to Insert link button without calling onChange
+      fireEvent.click(screen.getByRole("button", { name: /^cancel$/i }));
+      expect(screen.queryByLabelText(/link url/i)).toBeNull();
+      expect(document.activeElement).toBe(insertLinkBtn);
+      expect(onChange).not.toHaveBeenCalled();
+
+      // Escape key also cancels and restores focus
+      fireEvent.click(insertLinkBtn);
+      fireEvent.keyDown(screen.getByLabelText(/link url/i), { key: "Escape" });
+      expect(screen.queryByLabelText(/link url/i)).toBeNull();
+      expect(document.activeElement).toBe(insertLinkBtn);
+
+      // Reject unsafe and malformed destinations without modifying editor or calling onChange
+      fireEvent.click(insertLinkBtn);
+      const invalidCases = [
+        "",
+        "   ",
+        "javascript:alert(1)",
+        "  JaVaScRiPt:alert(2)",
+        "data:text/html,<script>alert(1)</script>",
+        "vbscript:msgbox(1)",
+        "ftp://files.example.com/a.pdf",
+        "//evil.example/phish",
+        "example.com",
+        "http:broken",
+        "mailto:not-an-email",
+      ];
+
+      for (const badUrl of invalidCases) {
+        const input = screen.getByLabelText(/link url/i);
+        fireEvent.change(input, { target: { value: badUrl } });
+        fireEvent.click(screen.getByRole("button", { name: /^insert$/i }));
+        const alert = screen.getByRole("alert");
+        expect(alert.textContent).toBeTruthy();
+        expect(input.getAttribute("aria-invalid")).toBe("true");
+        expect(editor.querySelector("a")).toBeNull();
+        expect(onChange).not.toHaveBeenCalled();
+      }
+
+      // 1. Valid HTTPS link submitted via Enter key -> inserts safely without submitting outer form
+      const httpsInput = screen.getByLabelText(/link url/i);
+      fireEvent.change(httpsInput, { target: { value: "https://example.com/work" } });
+      fireEvent.keyDown(httpsInput, { key: "Enter" });
+
+      expect(onFormSubmit).not.toHaveBeenCalled();
+      expect(screen.queryByLabelText(/link url/i)).toBeNull();
+      expect(onChange).toHaveBeenCalledTimes(1);
+      const httpsAnchor = editor.querySelector('a[href="https://example.com/work"]');
+      expect(httpsAnchor).not.toBeNull();
+      expect(httpsAnchor.getAttribute("target")).toBe("_blank");
+      expect(httpsAnchor.getAttribute("rel")).toBe("noopener noreferrer");
+      expect(onChange).toHaveBeenLastCalledWith(editor.innerHTML);
+
+      // 2. Valid HTTP link via Insert button -> accepted and propagates through onChange
+      fireEvent.click(insertLinkBtn);
+      fireEvent.change(screen.getByLabelText(/link url/i), {
+        target: { value: "http://example.org/docs" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: /^insert$/i }));
+
+      expect(onChange).toHaveBeenCalledTimes(2);
+      const httpAnchor = editor.querySelector('a[href="http://example.org/docs"]');
+      expect(httpAnchor).not.toBeNull();
+      expect(httpAnchor.getAttribute("target")).toBe("_blank");
+      expect(httpAnchor.getAttribute("rel")).toBe("noopener noreferrer");
+
+      // 3. Valid mailto: link -> accepted and propagates through onChange
+      fireEvent.click(insertLinkBtn);
+      fireEvent.change(screen.getByLabelText(/link url/i), {
+        target: { value: "mailto:ada@example.com" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: /^insert$/i }));
+
+      expect(onChange).toHaveBeenCalledTimes(3);
+      const mailtoAnchor = editor.querySelector('a[href="mailto:ada@example.com"]');
+      expect(mailtoAnchor).not.toBeNull();
+      expect(promptSpy).not.toHaveBeenCalled();
+    } finally {
+      promptSpy.mockRestore();
+    }
   });
 });
