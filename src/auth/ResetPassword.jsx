@@ -2,10 +2,11 @@ import React, { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Lock, Eye, EyeOff, ArrowLeft, ArrowRight,
-  Zap, ShieldCheck, CheckCircle2, AlertCircle,
+  ShieldCheck, CheckCircle2, AlertCircle,
 } from "lucide-react";
 import { supabase } from "../lib/supabaseClient.js";
 import { useAuth } from "../context/AuthContext.jsx";
+import BrandLogo from "../components/navigation/BrandLogo.jsx";
 
 function parseRecoveryError() {
   if (typeof window === "undefined") return "";
@@ -67,18 +68,7 @@ export default function ResetPassword() {
     <div className="min-h-screen flex flex-col bg-[#fafaf9] font-sans">
       {/* Top bar */}
       <div className="flex items-center justify-between px-8 py-4 border-b border-[#f0ede8] bg-white">
-        <button
-          onClick={() => navigate("/")}
-          className="flex items-center gap-2.5 bg-transparent border-0 cursor-pointer p-0"
-        >
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-orange-500 to-red-600 flex items-center justify-center shadow">
-            <Zap size={16} color="#fff" />
-          </div>
-          <span className="text-[#1c0a00] font-extrabold text-base tracking-tight">SkillSync</span>
-          <span className="bg-orange-50 border border-orange-200 text-orange-600 text-[10px] font-bold tracking-wider px-2 py-0.5 rounded-full">
-            AI
-          </span>
-        </button>
+        <BrandLogo to="/" size="md" />
         <button
           onClick={() => navigate("/auth")}
           className="flex items-center gap-1.5 text-sm font-medium text-stone-500 hover:text-stone-800 transition-colors"

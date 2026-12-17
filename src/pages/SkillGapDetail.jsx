@@ -4,6 +4,8 @@ import { ArrowLeft, Briefcase, Sparkles, Target, Trash2 } from "lucide-react";
 import { deleteSkillGapAnalysis, loadSkillGapAnalysisById } from "../services/skillGapAnalyzer";
 import ResultsView from "../components/skill-gap/ResultsView";
 import { useToast } from "../components/ui/toast.jsx";
+import AppHeader from "../components/navigation/AppHeader.jsx";
+import { Button } from "../components/ui/button.jsx";
 
 // ─── Page Shell ───────────────────────────────────────────────────────────────
 
@@ -97,55 +99,47 @@ export default function SkillGapDetail() {
     weekday: "short", day: "numeric", month: "long", year: "numeric",
   });
 
-  return (
-    <div className="min-h-screen bg-[#f8f8f8]">
+  const headerActions = (
+    <>
+      <Button
+        type="button"
+        variant="warm"
+        size="sm"
+        onClick={() => navigate("/skill-gap")}
+      >
+        <Sparkles className="size-3.5" aria-hidden="true" />
+        New Analysis
+      </Button>
+      {confirmDelete ? (
+        <Button
+          type="button"
+          variant="destructive"
+          size="sm"
+          onClick={handleDelete}
+          disabled={deleting}
+        >
+          <Trash2 className="size-3.5" aria-hidden="true" />
+          {deleting ? "Deleting…" : "Confirm?"}
+        </Button>
+      ) : (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          onClick={() => setConfirmDelete(true)}
+          title="Delete analysis"
+          aria-label="Delete analysis"
+          className="text-muted-foreground hover:bg-destructive-soft hover:text-destructive"
+        >
+          <Trash2 className="size-4" aria-hidden="true" />
+        </Button>
+      )}
+    </>
+  );
 
-      {/* ── Top Nav ── */}
-      <div className="bg-white border-b border-gray-100 sticky top-0 z-20">
-        <div className="max-w-5xl mx-auto px-4 py-3 flex items-center gap-4">
-          <button
-            onClick={() => navigate("/dashboard")}
-            className="flex items-center gap-2 text-sm text-gray-500 hover:text-orange-500 transition-colors"
-          >
-            <ArrowLeft className="h-4 w-4" /> Dashboard
-          </button>
-          <div className="h-5 w-px bg-gray-200" />
-          <div className="flex items-center gap-2 flex-1 min-w-0">
-            <Target className="h-5 w-5 text-orange-500 flex-shrink-0" />
-            <span className="font-semibold text-gray-800 truncate">
-              {analysis.job_title || "Skill Gap Analysis"}
-            </span>
-            <span className="hidden sm:block text-xs text-gray-400 ml-1 flex-shrink-0">· {dateLabel}</span>
-          </div>
-          <div className="flex items-center gap-2 flex-shrink-0">
-            <button
-              onClick={() => navigate("/skill-gap")}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-orange-600 border border-orange-200 rounded-lg hover:bg-orange-50 transition-colors font-medium"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              New Analysis
-            </button>
-            {confirmDelete ? (
-              <button
-                onClick={handleDelete}
-                disabled={deleting}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-white bg-red-500 hover:bg-red-600 rounded-lg transition-colors font-medium disabled:opacity-60"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                {deleting ? "Deleting…" : "Confirm?"}
-              </button>
-            ) : (
-              <button
-                onClick={() => setConfirmDelete(true)}
-                className="p-1.5 text-gray-400 hover:text-red-500 rounded-lg hover:bg-red-50 transition-colors"
-                title="Delete analysis"
-              >
-                <Trash2 className="h-4 w-4" />
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
+  return (
+    <div className="min-h-screen bg-background">
+      <AppHeader actions={headerActions} />
 
       <div className="max-w-5xl mx-auto px-4 py-10">
 

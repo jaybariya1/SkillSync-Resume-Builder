@@ -13,6 +13,7 @@ import {
 } from "../services/skillGapAnalyzer";
 import { getResumeById } from "../services/resumeApi";
 import ResultsView from "../components/skill-gap/ResultsView";
+import AppHeader from "../components/navigation/AppHeader.jsx";
 
 // ─── Step 1: Resume Source ─────────────────────────────────────────────────────
 
@@ -216,7 +217,6 @@ function JobDescriptionStep({ onBack, onAnalyze, loading }) {
 // ─── Main Page ─────────────────────────────────────────────────────────────────
 
 export default function SkillGapAnalyzer() {
-  const navigate = useNavigate();
   const [step, setStep] = useState(1); // 1=resume, 2=jd, 3=results
   const [resumeSource, setResumeSource] = useState(null);
   const [parsedResume, setParsedResume] = useState(null);
@@ -299,33 +299,45 @@ export default function SkillGapAnalyzer() {
   };
 
   return (
-    <div className="min-h-screen bg-[#f8f8f8]">
-      {/* Top Nav */}
-      <div className="bg-white border-b border-gray-100 sticky top-0 z-20">
-        <div className="max-w-5xl mx-auto px-4 py-3 flex items-center gap-4">
-          <button onClick={() => navigate("/dashboard")} className="flex items-center gap-2 text-sm text-gray-500 hover:text-orange-500 transition-colors">
-            <ArrowLeft className="h-4 w-4" /> Dashboard
-          </button>
-          <div className="h-5 w-px bg-gray-200" />
-          <div className="flex items-center gap-2">
-            <Target className="h-5 w-5 text-orange-500" />
-            <span className="font-semibold text-gray-800">Skill Gap Analyzer</span>
+    <div className="min-h-screen bg-background">
+      <AppHeader
+        subHeader={
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-2">
+              <Target className="size-4 shrink-0 text-primary" aria-hidden="true" />
+              <span className="truncate font-heading text-sm font-semibold text-foreground">
+                Skill Gap Analyzer
+              </span>
+            </div>
+            {/* Progress Steps */}
+            <div className="flex shrink-0 items-center gap-1.5 text-xs" aria-label={`Step ${step} of 3`}>
+              {[1, 2, 3].map((s) => (
+                <React.Fragment key={s}>
+                  <div
+                    aria-current={step === s ? "step" : undefined}
+                    className={`flex size-6 items-center justify-center rounded-full font-bold transition-colors motion-reduce:transition-none ${
+                      step > s
+                        ? "bg-success text-success-foreground"
+                        : step === s
+                          ? "bg-primary text-primary-foreground"
+                          : "bg-muted text-muted-foreground"
+                    }`}
+                  >
+                    {step > s ? "✓" : s}
+                  </div>
+                  {s < 3 && (
+                    <div
+                      className={`h-0.5 w-6 sm:w-8 ${
+                        step > s ? "bg-success" : "bg-border"
+                      }`}
+                    />
+                  )}
+                </React.Fragment>
+              ))}
+            </div>
           </div>
-          {/* Progress Steps */}
-          <div className="ml-auto flex items-center gap-2 text-xs">
-            {[1, 2, 3].map(s => (
-              <React.Fragment key={s}>
-                <div className={`w-6 h-6 rounded-full flex items-center justify-center font-bold transition-all ${
-                  step > s ? "bg-green-500 text-white" : step === s ? "bg-orange-500 text-white" : "bg-gray-200 text-gray-400"
-                }`}>
-                  {step > s ? "✓" : s}
-                </div>
-                {s < 3 && <div className={`w-8 h-0.5 ${step > s ? "bg-green-400" : "bg-gray-200"}`} />}
-              </React.Fragment>
-            ))}
-          </div>
-        </div>
-      </div>
+        }
+      />
 
       <div className="max-w-5xl mx-auto px-4 py-10">
         {error && (

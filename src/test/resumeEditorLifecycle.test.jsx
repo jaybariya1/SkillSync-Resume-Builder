@@ -28,6 +28,7 @@ vi.mock("../lib/supabaseClient", () => ({
 import { ResumeInfoContext } from "../context/ResumeInfoContext";
 import ResumeEditor from "../components/resume/ResumeEditor";
 import ResumePreview from "../components/resume/ResumePreview";
+import { ToastProvider } from "../components/ui/toast.jsx";
 import { exportPDF } from "../hooks/useExport";
 
 class MockResizeObserver {
@@ -92,22 +93,24 @@ function EditorHarness({ mode, initialData, saveResume, loadResumeById }) {
   const [isGenerating, setIsGenerating] = useState(false);
 
   return (
-    <ResumeInfoContext.Provider
-      value={{
-        resumeData,
-        setResumeData,
-        inputFields,
-        setInputFields,
-        isGenerating,
-        setIsGenerating,
-        saveResume,
-        loadResumeById,
-        loading: false,
-        clearDraft: vi.fn(),
-      }}
-    >
-      <ResumeEditor mode={mode} />
-    </ResumeInfoContext.Provider>
+    <ToastProvider>
+      <ResumeInfoContext.Provider
+        value={{
+          resumeData,
+          setResumeData,
+          inputFields,
+          setInputFields,
+          isGenerating,
+          setIsGenerating,
+          saveResume,
+          loadResumeById,
+          loading: false,
+          clearDraft: vi.fn(),
+        }}
+      >
+        <ResumeEditor mode={mode} />
+      </ResumeInfoContext.Provider>
+    </ToastProvider>
   );
 }
 

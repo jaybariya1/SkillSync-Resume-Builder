@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor, cleanup, act } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within, cleanup, act } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 const mockResumeApi = vi.hoisted(() => ({
@@ -293,6 +293,97 @@ describe("Dashboard — server-side pagination, search, sorting, stale-response 
     fireEvent.click(screen.getByRole("button", { name: /retry/i }));
     await waitFor(() => expect(screen.getByText(/No resumes yet/i)).toBeTruthy());
   });
+
+  it("renders a single responsive search control in centerSlot on desktop and subHeader on mobile, and preserves New Resume navigation", async () => {
+    const originalMatchMedia = window.matchMedia;
+    const mockMatchMedia = (matchesDesktop) => {
+      window.matchMedia = vi.fn().mockImplementation((query) => ({
+        matches: matchesDesktop,
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+      }));
+    };
+
+    try {
+      // 1. Desktop viewport -> single search input inside centerSlot, no subHeader
+      mockMatchMedia(true);
+      mockResumeApi.listResumes.mockResolvedValueOnce({
+        items: [makeResumeRow(1)],
+        pagination: { limit: 12, offset: 0, total: 1, hasMore: false },
+      });
+
+      const { container, unmount } = render(
+        <ToastProvider>
+          <MemoryRouter initialEntries={["/dashboard"]}>
+            <Routes>
+              <Route path="/dashboard" element={<Dashboard />} />
+              <Route path="/resume/new" element={<div data-testid="new-resume-route">New Resume Route</div>} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      );
+
+      await waitFor(() => expect(screen.getByText("Resume 1")).toBeTruthy());
+      expect(screen.getAllByPlaceholderText(/search resumes/i)).toHaveLength(1);
+      expect(within(container.querySelector('[data-slot="app-header-center"]')).getByPlaceholderText(/search resumes/i)).toBeTruthy();
+      expect(container.querySelector('[data-slot="app-header-subheader"]')).toBeNull();
+
+      // New Resume button in AppHeader actions navigates cleanly
+      fireEvent.click(screen.getByRole("button", { name: /new resume/i }));
+      await waitFor(() => expect(screen.getByTestId("new-resume-route")).toBeTruthy());
+      unmount();
+
+      // 2. Mobile viewport -> single search input inside subHeader, no centerSlot, debounce works
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      mockMatchMedia(false);
+      mockResumeApi.listResumes
+        .mockResolvedValueOnce({
+          items: [makeResumeRow(1)],
+          pagination: { limit: 12, offset: 0, total: 1, hasMore: false },
+        })
+        .mockResolvedValueOnce({
+          items: [makeResumeRow(2, { title: "Mobile Filtered" })],
+          pagination: { limit: 12, offset: 0, total: 1, hasMore: false },
+        });
+
+      const mobileRender = render(
+        <ToastProvider>
+          <MemoryRouter initialEntries={["/dashboard"]}>
+            <Routes>
+              <Route path="/dashboard" element={<Dashboard />} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      );
+
+      await waitFor(() => expect(screen.getByText("Resume 1")).toBeTruthy());
+      expect(screen.getAllByPlaceholderText(/search resumes/i)).toHaveLength(1);
+      expect(mobileRender.container.querySelector('[data-slot="app-header-center"]')).toBeNull();
+      const mobileInput = within(
+        mobileRender.container.querySelector('[data-slot="app-header-subheader"]')
+      ).getByPlaceholderText(/search resumes/i);
+
+      fireEvent.change(mobileInput, { target: { value: "Mobile" } });
+      await act(async () => {
+        vi.advanceTimersByTime(350);
+        await Promise.resolve();
+      });
+
+      await waitFor(() => expect(screen.getByText("Mobile Filtered")).toBeTruthy());
+      expect(mockResumeApi.listResumes).toHaveBeenLastCalledWith({
+        limit: 12,
+        offset: 0,
+        sort: "updated_desc",
+        search: "Mobile",
+      });
+    } finally {
+      vi.useRealTimers();
+      window.matchMedia = originalMatchMedia;
+    }
+  });
 });
 
 describe("Dashboard — safe resume duplication via GET /api/resumes/:id", () => {
@@ -567,12 +658,19 @@ describe("SkillGapAnalyzer — summary picker & full GET by ID before analysis",
       .mockResolvedValueOnce(fullResume);
 
     render(
-      <MemoryRouter initialEntries={["/skill-gap"]}>
-        <Routes>
-          <Route path="/skill-gap" element={<SkillGapAnalyzer />} />
-        </Routes>
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={["/skill-gap"]}>
+          <Routes>
+            <Route path="/skill-gap" element={<SkillGapAnalyzer />} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
     );
+
+    // Shared AppHeader renders with Skill Gap active and AccountMenu available
+    const sgNav = screen.getByRole("navigation", { name: "Primary navigation" });
+    expect(within(sgNav).getByRole("link", { name: /skill gap/i }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("button", { name: /account menu for dev user/i })).toBeTruthy();
 
     // Switch to "My Resumes" tab
     fireEvent.click(screen.getByRole("button", { name: /my resumes/i }));

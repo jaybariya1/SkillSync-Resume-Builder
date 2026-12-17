@@ -546,13 +546,15 @@ describe("Signed URL refresh on image errors & autosave isolation", () => {
       });
 
       const { container } = render(
-        <MemoryRouter initialEntries={["/resume/res-edit-1"]}>
-          <ResumeInfoProvider>
-            <Routes>
-              <Route path="/resume/:id" element={<ResumeEditor mode="edit" />} />
-            </Routes>
-          </ResumeInfoProvider>
-        </MemoryRouter>
+        <ToastProvider>
+          <MemoryRouter initialEntries={["/resume/res-edit-1"]}>
+            <ResumeInfoProvider>
+              <Routes>
+                <Route path="/resume/:id" element={<ResumeEditor mode="edit" />} />
+              </Routes>
+            </ResumeInfoProvider>
+          </MemoryRouter>
+        </ToastProvider>
       );
 
       await waitFor(() => {

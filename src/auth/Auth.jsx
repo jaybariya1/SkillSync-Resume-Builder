@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from "react";
 import {
   User, Mail, Lock, Eye, EyeOff, ArrowLeft,
-  Github, Sparkles, Zap,
+  Github, Sparkles,
   ArrowRight, ShieldCheck,
 } from "lucide-react";
 import { supabase } from "../lib/supabaseClient.js";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
+import BrandLogo from "../components/navigation/BrandLogo.jsx";
 
 
 const GoogleIcon = () => (
@@ -195,11 +196,7 @@ export default function Auth() {
 
       {/* Top bar */}
       <div className="auth-topbar">
-        <button onClick={() => navigate("/")} className="auth-logo">
-          <div className="auth-logo-icon"><Zap size={16} color="#fff" /></div>
-          <span className="auth-logo-text">SkillSync</span>
-          <span className="auth-logo-badge">AI</span>
-        </button>
+        <BrandLogo to="/" size="md" />
         <button onClick={() => navigate("/")} className="auth-back-btn">
           <ArrowLeft size={14} /> Back to home
         </button>

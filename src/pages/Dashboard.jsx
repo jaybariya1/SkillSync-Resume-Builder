@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
-import { supabase } from "../lib/supabaseClient";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
 import ResumePreview from "../components/resume/ResumePreview.jsx";
+import AppHeader from "../components/navigation/AppHeader.jsx";
+import { Button } from "../components/ui/button.jsx";
 import {
   Plus, FileText, Edit3, Trash2, Copy, Search,
   Sparkles, Briefcase, TrendingUp, BarChart2, Target,
@@ -389,6 +390,14 @@ function StatCard({ label, value, Icon, iconBg, iconColor }) {
 
 const DASHBOARD_PAGE_SIZE = 12;
 const SEARCH_DEBOUNCE_MS = 300;
+const DESKTOP_MEDIA_QUERY = "(min-width: 768px)";
+
+function getIsDesktopViewport() {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return true;
+  }
+  return window.matchMedia(DESKTOP_MEDIA_QUERY).matches;
+}
 
 function mapFilterModeToSort(filterMode) {
   if (filterMode === "template") return "template_asc";
@@ -416,6 +425,7 @@ export default function Dashboard() {
   const [showFilterMenu, setShowFilterMenu] = useState(false);
   const [skillGapAnalyses, setSkillGapAnalyses] = useState([]);
   const [loadingAnalyses, setLoadingAnalyses] = useState(true);
+  const [isDesktop, setIsDesktop] = useState(getIsDesktopViewport);
   const filterMenuRef = useRef(null);
   const skillGapSectionRef = useRef(null);
   const fetchSeqRef = useRef(0);
@@ -430,6 +440,21 @@ export default function Dashboard() {
     return () => {
       isMountedRef.current = false;
     };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return undefined;
+    }
+    const mediaQuery = window.matchMedia(DESKTOP_MEDIA_QUERY);
+    const updateViewport = (event) => setIsDesktop(event.matches);
+    setIsDesktop(mediaQuery.matches);
+    if (typeof mediaQuery.addEventListener === "function") {
+      mediaQuery.addEventListener("change", updateViewport);
+      return () => mediaQuery.removeEventListener("change", updateViewport);
+    }
+    mediaQuery.addListener(updateViewport);
+    return () => mediaQuery.removeListener(updateViewport);
   }, []);
 
   useEffect(() => {
@@ -587,11 +612,6 @@ export default function Dashboard() {
     }
   };
 
-  const handleSignOut = async () => {
-    await supabase.auth.signOut();
-    navigate("/");
-  };
-
   const handleHistoryClick = () => {
     skillGapSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
@@ -600,9 +620,7 @@ export default function Dashboard() {
   const userMeta = user?.user_metadata || {};
   const displayName =
     profile?.full_name || userMeta.full_name || userMeta.name || user?.email?.split("@")[0] || "there";
-  const avatarUrl = profile?.avatar_url || userMeta.avatar_url || "";
   const firstName = displayName.split(" ")[0];
-  const initials = displayName.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2);
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
   const avgCompleteness = resumes.length > 0
@@ -624,74 +642,55 @@ export default function Dashboard() {
     );
   }
 
+  const searchControl = (
+    <div className="relative w-full md:max-w-md">
+      <Search
+        className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+        aria-hidden="true"
+      />
+      <input
+        type="search"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        placeholder="Search resumes..."
+        aria-label="Search resumes"
+        className="w-full rounded-lg border border-input bg-input-background py-1.5 pr-3 pl-9 text-sm text-foreground placeholder:text-muted-foreground transition-colors duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-card"
+      />
+    </div>
+  );
+
+  const headerActions = (
+    <>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        onClick={handleHistoryClick}
+        className="hidden sm:inline-flex"
+      >
+        History
+      </Button>
+      <Button
+        type="button"
+        variant="default"
+        size="sm"
+        onClick={() => navigate("/resume/new")}
+      >
+        <Plus className="size-4" aria-hidden="true" />
+        New Resume
+      </Button>
+    </>
+  );
+
   return (
-    <div className="min-h-screen bg-[#f8f8f8]">
+    <div className="min-h-screen bg-background">
+      <AppHeader
+        centerSlot={isDesktop ? searchControl : null}
+        subHeader={!isDesktop ? searchControl : null}
+        actions={headerActions}
+      />
 
-      {/* ── TOPBAR ── */}
-      <header className="sticky top-0 z-50 w-full bg-white border-b border-gray-200">
-        <div className="max-w-7xl mx-auto">
-          <div className="flex h-14 items-center gap-4">
-
-            {/* Logo */}
-            <button
-              onClick={() => navigate("/")}
-              className="flex items-center gap-2 text-2xl font-bold text-orange-500 flex-shrink-0 hover:text-orange-600 transition-colors mr-2"
-            >
-              
-              SkillSync AI
-            </button>
-
-            {/* Search — center */}
-            <div className="flex-1 max-w-lg relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400 pointer-events-none" />
-              <input
-                value={search}
-                onChange={e => setSearch(e.target.value)}
-                placeholder="Search resumes..."
-                className="w-full pl-9 pr-4 py-2 text-sm rounded-lg border border-gray-200 bg-gray-50 focus:bg-white focus:outline-none focus:border-orange-400 focus:ring-2 focus:ring-orange-100 transition-all"
-              />
-            </div>
-
-            {/* Right */}
-            <div className="flex items-center gap-3 flex-shrink-0 ml-auto">
-              <button
-                type="button"
-                onClick={handleHistoryClick}
-                className="text-sm text-gray-600 hover:text-gray-900 hidden sm:block transition-colors"
-              >
-                History
-              </button>
-              <button
-                onClick={() => navigate("/skill-gap")}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-orange-200 hover:bg-orange-50 text-orange-600 text-sm font-semibold transition-colors"
-              >
-                <Target className="h-4 w-4" />
-                Skill Gap
-              </button>
-              <button
-                onClick={() => navigate("/resume/new")}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-orange-500 hover:bg-orange-600 text-white text-sm font-semibold transition-colors"
-              >
-                <Plus className="h-4 w-4" />
-                New Resume
-              </button>
-              <button
-                onClick={handleSignOut}
-                title={`Sign out (${user?.email})`}
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold transition-colors flex-shrink-0 overflow-hidden"
-              >
-                {avatarUrl ? (
-                  <img src={avatarUrl} alt={displayName} className="h-full w-full object-cover" />
-                ) : (
-                  initials
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      </header>
-
-      <div className="max-w-7xl mx-auto px-6 py-8">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
 
         {/* ── PAGE HEADER ── */}
         <div className="mb-8">

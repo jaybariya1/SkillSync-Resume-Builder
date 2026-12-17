@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within, cleanup } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import ScoreRing from "../components/skill-gap/ScoreRing";
@@ -55,6 +55,7 @@ vi.mock("../services/resumeApi", () => ({
 
 import Dashboard from "../pages/Dashboard.jsx";
 import SkillGapDetail from "../pages/SkillGapDetail.jsx";
+import SkillGapAnalyzer from "../pages/SkillGapAnalyzer.jsx";
 import { ToastProvider } from "../components/ui/toast.jsx";
 
 const SAMPLE_ANALYSIS = {
@@ -199,6 +200,7 @@ describe("Shared Skill Gap components", () => {
         <MemoryRouter initialEntries={["/skill-gap/sg-1"]}>
           <Routes>
             <Route path="/skill-gap/:id" element={<SkillGapDetail />} />
+            <Route path="/skill-gap" element={<div data-testid="new-analysis-route">New Analysis Route</div>} />
           </Routes>
         </MemoryRouter>
       </ToastProvider>
@@ -208,6 +210,17 @@ describe("Shared Skill Gap components", () => {
       expect(screen.getByTestId("skill-breakdown-chart")).toBeTruthy();
     });
     expect(screen.getByText("67%")).toBeTruthy();
+
+    // Shared AppHeader renders with Skill Gap active, AccountMenu, and working New Analysis action
+    const primaryNav = screen.getByRole("navigation", { name: "Primary navigation" });
+    expect(within(primaryNav).getByRole("link", { name: /skill gap/i }).getAttribute("aria-current")).toBe("page");
+    expect(within(primaryNav).getByRole("link", { name: /dashboard/i }).getAttribute("aria-current")).toBeNull();
+    expect(screen.getAllByRole("button", { name: /account menu for dev user/i })).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: /new analysis/i }));
+    await waitFor(() => {
+      expect(screen.getByTestId("new-analysis-route")).toBeTruthy();
+    });
   });
 });
 
@@ -277,14 +290,65 @@ describe("Dashboard filters, History scroll, Open & Export, and sign-out", () =>
     fireEvent.click(screen.getByRole("button", { name: /^history$/i }));
     expect(scrollIntoViewMock).toHaveBeenCalledWith({ behavior: "smooth", block: "start" });
 
-    // Sign out does NOT touch stale auth_session / auth_user keys
-    fireEvent.click(screen.getByTitle(/sign out/i));
+    // Sign out via shared AppHeader AccountMenu does NOT touch stale auth_session / auth_user keys
+    const accountTrigger = screen.getByRole("button", { name: /account menu for dev user/i });
+    fireEvent.pointerDown(accountTrigger, { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole("menuitem", { name: /sign out/i }));
     await waitFor(() => {
       expect(screen.getByText("Home Route")).toBeTruthy();
     });
     expect(mockSupabase.signOut).toHaveBeenCalledTimes(1);
     expect(removeItemSpy).not.toHaveBeenCalledWith("auth_session");
     expect(removeItemSpy).not.toHaveBeenCalledWith("auth_user");
+  });
+
+  it("navigates across Dashboard, SkillGapAnalyzer, and SkillGapDetail via shared AppHeader without duplicate nav or account controls", async () => {
+    mockListResumes.mockResolvedValue(RESUMES);
+    mockLoadAnalysisById.mockResolvedValue(SAMPLE_ANALYSIS);
+
+    render(
+      <ToastProvider>
+        <MemoryRouter initialEntries={["/dashboard"]}>
+          <Routes>
+            <Route path="/dashboard" element={<Dashboard />} />
+            <Route path="/skill-gap" element={<SkillGapAnalyzer />} />
+            <Route path="/skill-gap/:id" element={<SkillGapDetail />} />
+            <Route path="/resume/new" element={<div data-testid="new-resume-route">New Resume</div>} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
+    );
+
+    await waitFor(() => expect(screen.getByText("Older Sidebar")).toBeTruthy());
+
+    // Dashboard: single shared header, Dashboard active, single AccountMenu
+    expect(document.querySelectorAll('[data-slot="app-header"]')).toHaveLength(1);
+    expect(screen.getAllByRole("navigation", { name: "Primary navigation" })).toHaveLength(1);
+    expect(screen.getAllByRole("link", { name: /skillsync ai/i })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /account menu for dev user/i })).toHaveLength(1);
+    const dashNav = screen.getByRole("navigation", { name: "Primary navigation" });
+    expect(within(dashNav).getByRole("link", { name: /dashboard/i }).getAttribute("aria-current")).toBe("page");
+    expect(within(dashNav).getByRole("link", { name: /skill gap/i }).getAttribute("aria-current")).toBeNull();
+
+    // Navigate to SkillGapAnalyzer via shared AppHeader Skill Gap link
+    fireEvent.click(within(dashNav).getByRole("link", { name: /skill gap/i }));
+    await waitFor(() => expect(screen.getByText("Skill Gap Analyzer")).toBeTruthy());
+    expect(document.querySelectorAll('[data-slot="app-header"]')).toHaveLength(1);
+    expect(screen.getAllByRole("navigation", { name: "Primary navigation" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /account menu for dev user/i })).toHaveLength(1);
+    const sgNav = screen.getByRole("navigation", { name: "Primary navigation" });
+    expect(within(sgNav).getByRole("link", { name: /skill gap/i }).getAttribute("aria-current")).toBe("page");
+    expect(within(sgNav).getByRole("link", { name: /dashboard/i }).getAttribute("aria-current")).toBeNull();
+
+    // Navigate back to Dashboard via shared AppHeader Dashboard link, then open SkillGapDetail
+    fireEvent.click(within(sgNav).getByRole("link", { name: /dashboard/i }));
+    await waitFor(() => expect(screen.getByText("Full Stack Engineer")).toBeTruthy());
+    fireEvent.click(screen.getByText("Full Stack Engineer"));
+
+    await waitFor(() => expect(screen.getByTestId("skill-breakdown-chart")).toBeTruthy());
+    const detailNav = screen.getByRole("navigation", { name: "Primary navigation" });
+    expect(within(detailNav).getByRole("link", { name: /skill gap/i }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getAllByRole("button", { name: /account menu for dev user/i })).toHaveLength(1);
   });
 
   it("navigates to /resume/:id when clicking Open & Export on a ResumeCard", async () => {

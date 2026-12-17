@@ -318,14 +318,16 @@ describe("ResumeEditor + ResumeInfoContext — failed autosave surfaces Error an
     mockApi.apiPatch.mockResolvedValueOnce({ id: "res-777", title: "Recovered Resume v2" });
 
     render(
-      <ResumeInfoProvider>
-        <MemoryRouter initialEntries={["/resume/new"]}>
-          <Routes>
-            <Route path="/resume/new" element={<ResumeEditor mode="create" />} />
-            <Route path="/resume/:id" element={<ResumeEditor mode="edit" />} />
-          </Routes>
-        </MemoryRouter>
-      </ResumeInfoProvider>
+      <ToastProvider>
+        <ResumeInfoProvider>
+          <MemoryRouter initialEntries={["/resume/new"]}>
+            <Routes>
+              <Route path="/resume/new" element={<ResumeEditor mode="create" />} />
+              <Route path="/resume/:id" element={<ResumeEditor mode="edit" />} />
+            </Routes>
+          </MemoryRouter>
+        </ResumeInfoProvider>
+      </ToastProvider>
     );
 
     const editTitle = (value) => {

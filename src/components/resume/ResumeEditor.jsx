@@ -11,7 +11,6 @@ const RESUME_HEIGHT = 1123;
 import { useNavigate, useParams } from "react-router-dom";
 import { ResumeInfoContext } from "../../context/ResumeInfoContext";
 import { isStoragePhotoRef } from "../../lib/resumeSchema";
-import { useAuth } from "../../context/AuthContext";
 import { TEMPLATES } from "./templates";
 import ResumePreview from "./ResumePreview";
 import PersonalInfoStep from "./steps/PersonalInfoStep";
@@ -25,7 +24,6 @@ import { Button } from "../ui/button";
 import { useSearchParams } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 import {
-  LayoutDashboard,
   Download,
   User,
   Award,
@@ -34,7 +32,6 @@ import {
   FileText,
   Briefcase,
   GraduationCap,
-  LogOut,
   ChevronDown,
   Pencil,
   Monitor,
@@ -44,11 +41,11 @@ import {
   ChevronUp,
   Lock,
 } from "lucide-react";
-import { supabase } from "../../lib/supabaseClient";
 import { debounce, isEqual } from "lodash";
 import GeneratingOverlay from "./GeneratingOverlay";
 import TemplatePicker from "./TemplatePicker";
 import CustomizePanel from "./CustomizePanel";
+import AccountMenu from "../navigation/AccountMenu.jsx";
 import { useAutoScroll } from "../../hooks/useAutoScroll";
 import { useExport } from "../../hooks/useExport";
 import { ScrollContext } from "../../context/ScrollContext";
@@ -300,16 +297,13 @@ export default function ResumeEditor({ mode }) {
   const [searchParams] = useSearchParams();
   const templateId =searchParams.get("template");
 
-  const { user, profile } = useAuth();
   const { resumeData, setResumeData, saveResume, loadResumeById } =
     useContext(ResumeInfoContext);
 
   // ── view / UI state ──────────────────────────────────────────────────────
   const [activeView, setActiveView] = useState("edit");
-  const [showUserMenu, setShowUserMenu] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
-  const userMenuRef = useRef(null);
   const exportMenuRef = useRef(null);
   const titleInputRef = useRef(null);
 
@@ -362,17 +356,6 @@ export default function ResumeEditor({ mode }) {
 
   // Determine display mode: edit=all-at-once, create=wizard
   const isAllAtOnce = mode === "edit";
-
-  // ── user display ─────────────────────────────────────────────────────────
-  const displayName =
-    profile?.full_name || user?.user_metadata?.full_name || user?.user_metadata?.name || user?.email?.split("@")[0] || "User";
-  const avatarUrl = profile?.avatar_url || user?.user_metadata?.avatar_url || "";
-  const initials = displayName
-    .split(" ")
-    .map((n) => n[0])
-    .join("")
-    .toUpperCase()
-    .slice(0, 2);
 
   // ── load resume ──────────────────────────────────────────────────────────
   useEffect(() => {
@@ -435,11 +418,9 @@ export default function ResumeEditor({ mode }) {
     }
   }, [resumeData?.id]);
 
-  // ── close user menu on outside click ────────────────────────────────────
+  // ── close export menu on outside click ──────────────────────────────────
   useEffect(() => {
     const h = (e) => {
-      if (userMenuRef.current && !userMenuRef.current.contains(e.target))
-        setShowUserMenu(false);
       if (exportMenuRef.current && !exportMenuRef.current.contains(e.target))
         setShowExportMenu(false);
     };
@@ -807,61 +788,7 @@ export default function ResumeEditor({ mode }) {
                   </div>
                 )}
               </div>
-              <div className="relative" ref={userMenuRef}>
-                <button
-                  onClick={() => setShowUserMenu((v) => !v)}
-                  className="flex items-center gap-2 pl-1 pr-2.5 py-1 rounded-lg hover:bg-[#fff7ed] transition-colors"
-                >
-                  <div className="w-7 h-7 rounded-full bg-gradient-to-br from-orange-400 to-red-500 flex items-center justify-center text-white text-[11px] font-bold flex-shrink-0 overflow-hidden">
-                    {avatarUrl ? (
-                      <img src={avatarUrl} alt={displayName} className="w-full h-full object-cover" />
-                    ) : (
-                      initials
-                    )}
-                  </div>
-                  <span className="text-sm font-medium text-stone-700 hidden sm:block max-w-[100px] truncate">
-                    {displayName}
-                  </span>
-                  <ChevronDown
-                    size={13}
-                    className={`text-stone-400 transition-transform duration-150 ${showUserMenu ? "rotate-180" : ""}`}
-                  />
-                </button>
-                {showUserMenu && (
-                  <div className="absolute right-0 top-full mt-2 w-52 bg-white rounded-lg shadow-xl border border-[#fde3c8] overflow-hidden z-50">
-                    <div className="px-4 py-3 border-b border-[#fde3c8] bg-[#fff7ed]">
-                      <p className="text-sm font-bold text-stone-800 truncate">
-                        {displayName}
-                      </p>
-                      <p className="text-xs text-stone-400 truncate">
-                        {user?.email}
-                      </p>
-                    </div>
-                    <div className="py-1">
-                      <button
-                        onClick={() => {
-                          setShowUserMenu(false);
-                          navigate("/dashboard");
-                        }}
-                        className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-foreground hover:bg-[#fff7ed] hover:text-[#9a3412] transition-colors"
-                      >
-                        <LayoutDashboard size={15} className="text-stone-400" />{" "}
-                        Dashboard
-                      </button>
-                      <div className="h-px bg-[#fde3c8] mx-2 my-1" />
-                      <button
-                        onClick={async () => {
-                          await supabase.auth.signOut();
-                          navigate("/auth");
-                        }}
-                        className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-[#dc2626] hover:bg-red-50 transition-colors"
-                      >
-                        <LogOut size={15} /> Sign out
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
+              <AccountMenu showName signOutRedirect="/auth" />
             </div>
           </header>
           {/* ── END HEADER ─────────────────────────────────────────────── */}
