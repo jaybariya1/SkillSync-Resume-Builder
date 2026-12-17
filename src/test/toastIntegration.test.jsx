@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within, cleanup } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 
 const mockResumeApi = vi.hoisted(() => ({
@@ -221,7 +221,8 @@ describe("SkillGapDetail toast notifications & persistence across navigation", (
     await waitFor(() => expect(screen.getAllByText("Staff Backend Engineer").length).toBeGreaterThan(0));
 
     fireEvent.click(screen.getByTitle("Delete analysis"));
-    fireEvent.click(screen.getByRole("button", { name: /confirm\?/i }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: /delete analysis/i }));
 
     const errorToast = await screen.findByRole("alert");
     expect(errorToast.getAttribute("data-variant")).toBe("destructive");
@@ -256,7 +257,8 @@ describe("SkillGapDetail toast notifications & persistence across navigation", (
     await waitFor(() => expect(screen.getAllByText("Staff Backend Engineer").length).toBeGreaterThan(0));
 
     fireEvent.click(screen.getByTitle("Delete analysis"));
-    fireEvent.click(screen.getByRole("button", { name: /confirm\?/i }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: /delete analysis/i }));
 
     // Navigates to Dashboard while keeping the global success toast visible
     await waitFor(() => expect(screen.getByText(/My Resumes/i)).toBeTruthy());

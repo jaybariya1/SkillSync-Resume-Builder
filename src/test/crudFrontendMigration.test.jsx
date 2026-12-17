@@ -160,10 +160,20 @@ describe("resumeApi & skillGapAnalyzer Express CRUD services", () => {
     expect(await loadUserResumes()).toEqual([{ id: "r1", title: "Saved Resume" }]);
     expect(await deleteSkillGapAnalysis("sg-10")).toEqual({ id: "sg-10", deleted: true });
 
-    // Error fallbacks on list loaders
+    // Error fallbacks on list loaders (default backward-compatible behavior)
     mockApi.apiGet.mockRejectedValueOnce(new Error("401 Unauthorized")).mockRejectedValueOnce(new Error("Network error"));
     expect(await loadSkillGapAnalyses()).toEqual([]);
     expect(await loadUserResumes()).toEqual([]);
+
+    // Opt-in throwOnError preserves original error instance & normal success behavior
+    const upstreamFailure = Object.assign(new Error("Service unavailable"), { status: 503 });
+    mockApi.apiGet
+      .mockRejectedValueOnce(upstreamFailure)
+      .mockResolvedValueOnce([{ id: "sg-11", job_title: "Platform Eng" }]);
+    await expect(loadSkillGapAnalyses({ throwOnError: true })).rejects.toBe(upstreamFailure);
+    expect(await loadSkillGapAnalyses({ throwOnError: true })).toEqual([
+      { id: "sg-11", job_title: "Platform Eng" },
+    ]);
   });
 });
 

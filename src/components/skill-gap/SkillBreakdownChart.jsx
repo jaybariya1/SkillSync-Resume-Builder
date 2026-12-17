@@ -1,4 +1,14 @@
 import React from "react";
+import { cn } from "@/lib/utils";
+
+const SEGMENT_COLORS = {
+  matched: "bg-success",
+  high: "bg-destructive",
+  medium: "bg-primary",
+  low: "bg-warning",
+  unspecified: "bg-muted-foreground",
+  missing: "bg-destructive",
+};
 
 function computeSkillBreakdown(matchedSkills = [], missingSkills = []) {
   const matched = Array.isArray(matchedSkills) ? matchedSkills.filter(Boolean).length : 0;
@@ -26,7 +36,19 @@ function computeSkillBreakdown(matchedSkills = [], missingSkills = []) {
   return { matched, missing, high, medium, low, unspecified, total };
 }
 
-export default function SkillBreakdownChart({ matchedSkills = [], missingSkills = [] }) {
+function buildAccessibleSummary({ matched, total, rows }) {
+  if (total === 0) {
+    return "Skill breakdown: no skill data available.";
+  }
+  const detailParts = rows
+    .filter((row) => row.key !== "matched" && row.count > 0)
+    .map((row) => `${row.count} ${row.label.toLowerCase()}`);
+
+  const base = `Skill breakdown: ${matched} of ${total} skills matched`;
+  return detailParts.length > 0 ? `${base}, ${detailParts.join(", ")}.` : `${base}.`;
+}
+
+export default function SkillBreakdownChart({ matchedSkills = [], missingSkills = [], className }) {
   const { matched, missing, high, medium, low, unspecified, total } = computeSkillBreakdown(
     matchedSkills,
     missingSkills
@@ -36,82 +58,75 @@ export default function SkillBreakdownChart({ matchedSkills = [], missingSkills 
   const pct = (count) => (total > 0 ? (count / total) * 100 : 0);
 
   const rows = [
-    { key: "matched", label: "Matched", count: matched, dot: "bg-green-500" },
+    { key: "matched", label: "Matched", count: matched, colorClass: SEGMENT_COLORS.matched },
     ...(hasPriorities
       ? [
-          { key: "high", label: "High priority gap", count: high, dot: "bg-red-500" },
-          { key: "medium", label: "Medium priority gap", count: medium, dot: "bg-orange-400" },
-          { key: "low", label: "Low priority gap", count: low, dot: "bg-yellow-400" },
+          { key: "high", label: "High priority gap", count: high, colorClass: SEGMENT_COLORS.high },
+          { key: "medium", label: "Medium priority gap", count: medium, colorClass: SEGMENT_COLORS.medium },
+          { key: "low", label: "Low priority gap", count: low, colorClass: SEGMENT_COLORS.low },
           ...(unspecified > 0
-            ? [{ key: "unspecified", label: "Other gaps", count: unspecified, dot: "bg-gray-400" }]
+            ? [{ key: "unspecified", label: "Other gaps", count: unspecified, colorClass: SEGMENT_COLORS.unspecified }]
             : []),
         ]
-      : [{ key: "missing", label: "Missing skills", count: missing, dot: "bg-red-400" }]),
+      : [{ key: "missing", label: "Missing skills", count: missing, colorClass: SEGMENT_COLORS.missing }]),
   ];
+
+  const accessibleSummary = buildAccessibleSummary({ matched, total, rows });
 
   return (
     <div
       data-testid="skill-breakdown-chart"
-      className="w-full min-w-[210px] max-w-[240px] bg-white rounded-xl border border-orange-100 p-4 shadow-sm"
+      data-slot="skill-breakdown-chart"
+      className={cn(
+        "w-full rounded-xl border border-border bg-card p-4 text-card-foreground shadow-xs sm:min-w-[210px] sm:max-w-[260px]",
+        className
+      )}
     >
-      <div className="flex items-center justify-between mb-2">
-        <span className="text-xs font-semibold text-gray-800">Skill Breakdown</span>
-        <span className="text-xs font-medium text-gray-500">
+      <div className="mb-2.5 flex items-center justify-between gap-2">
+        <span className="font-heading text-xs font-semibold tracking-tight text-foreground">
+          Skill Breakdown
+        </span>
+        <span className="font-mono text-xs font-medium tabular-nums text-muted-foreground">
           {total > 0 ? `${matched} / ${total}` : "No data"}
         </span>
       </div>
 
-      {/* Honest proportional stacked bar derived strictly from actual skill counts */}
-      <div className="h-2.5 w-full rounded-full bg-gray-100 overflow-hidden flex mb-3">
-        {total > 0 && (
-          <>
-            {matched > 0 && (
+      {/* Proportional stacked bar derived strictly from actual skill counts */}
+      <div
+        role="img"
+        aria-label={accessibleSummary}
+        className="mb-3 flex h-2.5 w-full overflow-hidden rounded-full bg-muted"
+      >
+        {total > 0 &&
+          rows.map((row) =>
+            row.count > 0 ? (
               <div
-                data-segment="matched"
-                className="h-full bg-green-500"
-                style={{ width: `${pct(matched)}%` }}
+                key={row.key}
+                data-segment={row.key}
+                title={`${row.label}: ${row.count}`}
+                aria-hidden="true"
+                className={cn("h-full", row.colorClass)}
+                style={{ width: `${pct(row.count)}%` }}
               />
-            )}
-            {high > 0 && (
-              <div
-                data-segment="high"
-                className="h-full bg-red-500"
-                style={{ width: `${pct(high)}%` }}
-              />
-            )}
-            {medium > 0 && (
-              <div
-                data-segment="medium"
-                className="h-full bg-orange-400"
-                style={{ width: `${pct(medium)}%` }}
-              />
-            )}
-            {low > 0 && (
-              <div
-                data-segment="low"
-                className="h-full bg-yellow-400"
-                style={{ width: `${pct(low)}%` }}
-              />
-            )}
-            {unspecified > 0 && (
-              <div
-                data-segment="unspecified"
-                className="h-full bg-red-400"
-                style={{ width: `${pct(unspecified)}%` }}
-              />
-            )}
-          </>
-        )}
+            ) : null
+          )}
       </div>
 
       <div className="space-y-1.5">
         {rows.map((row) => (
-          <div key={row.key} className="flex items-center justify-between text-xs">
-            <span className="flex items-center gap-1.5 text-gray-600">
-              <span className={`w-2 h-2 rounded-full flex-shrink-0 ${row.dot}`} />
-              {row.label}
+          <div key={row.key} className="flex items-center justify-between gap-2 text-xs">
+            <span className="flex min-w-0 items-center gap-1.5 text-foreground-secondary">
+              <span
+                data-legend-dot={row.key}
+                aria-hidden="true"
+                className={cn("size-2 shrink-0 rounded-full", row.colorClass)}
+              />
+              <span className="truncate">{row.label}</span>
             </span>
-            <span className="font-semibold text-gray-800" data-count-for={row.key}>
+            <span
+              className="shrink-0 font-mono font-semibold tabular-nums text-foreground"
+              data-count-for={row.key}
+            >
               {row.count}
             </span>
           </div>

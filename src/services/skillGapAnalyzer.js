@@ -51,12 +51,17 @@ export async function saveSkillGapAnalysis({ resumeData, jobDescription, result 
 
 /**
  * Load all skill gap analyses for the current user (`GET /api/skill-gap`).
+ * Defaults to returning `[]` on error for backward compatibility; pass
+ * `{ throwOnError: true }` to propagate the original API failure to the caller.
  */
-export async function loadSkillGapAnalyses() {
+export async function loadSkillGapAnalyses({ throwOnError = false } = {}) {
   try {
     const data = await apiGet("/api/skill-gap");
     return data || [];
-  } catch {
+  } catch (err) {
+    if (throwOnError) {
+      throw err;
+    }
     return [];
   }
 }

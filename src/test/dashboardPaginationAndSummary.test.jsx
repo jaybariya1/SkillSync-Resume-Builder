@@ -628,6 +628,37 @@ describe("Dashboard — safe resume duplication via GET /api/resumes/:id", () =>
   });
 });
 
+function activateRadixTab(tabEl) {
+  fireEvent.mouseDown(tabEl, { button: 0, ctrlKey: false });
+  fireEvent.click(tabEl);
+}
+
+function renderSkillGapAnalyzer() {
+  return render(
+    <ToastProvider>
+      <MemoryRouter initialEntries={["/skill-gap"]}>
+        <Routes>
+          <Route path="/skill-gap" element={<SkillGapAnalyzer />} />
+          <Route path="/resume/new" element={<div>New Resume Route</div>} />
+        </Routes>
+      </MemoryRouter>
+    </ToastProvider>
+  );
+}
+
+const SAMPLE_ANALYSIS_RESULT = {
+  job_title: "Staff Backend Engineer",
+  match_score: 85,
+  matched_skills: ["Node.js"],
+  missing_skills: [],
+  jd_required_skills: ["Node.js"],
+  strengths: ["Strong Node.js"],
+  weaknesses: [],
+  overall_assessment: "Strong match",
+  roadmap: [],
+  resume_tips: [],
+};
+
 describe("SkillGapAnalyzer — summary picker & full GET by ID before analysis", () => {
   it("loads resumes in view=summary mode, fetches complete resume by ID on Continue, and handles retrieval failures", async () => {
     const summaryItem = {
@@ -657,23 +688,15 @@ describe("SkillGapAnalyzer — summary picker & full GET by ID before analysis",
       .mockRejectedValueOnce(new Error("Failed to load full resume"))
       .mockResolvedValueOnce(fullResume);
 
-    render(
-      <ToastProvider>
-        <MemoryRouter initialEntries={["/skill-gap"]}>
-          <Routes>
-            <Route path="/skill-gap" element={<SkillGapAnalyzer />} />
-          </Routes>
-        </MemoryRouter>
-      </ToastProvider>
-    );
+    renderSkillGapAnalyzer();
 
     // Shared AppHeader renders with Skill Gap active and AccountMenu available
     const sgNav = screen.getByRole("navigation", { name: "Primary navigation" });
     expect(within(sgNav).getByRole("link", { name: /skill gap/i }).getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("button", { name: /account menu for dev user/i })).toBeTruthy();
 
-    // Switch to "My Resumes" tab
-    fireEvent.click(screen.getByRole("button", { name: /my resumes/i }));
+    // Switch to "My Resumes" Radix tab
+    activateRadixTab(screen.getByRole("tab", { name: /my resumes/i }));
 
     await waitFor(() => expect(screen.getByText("Backend Engineer Summary")).toBeTruthy());
     expect(mockResumeApi.listResumes).toHaveBeenCalledWith({
@@ -686,7 +709,7 @@ describe("SkillGapAnalyzer — summary picker & full GET by ID before analysis",
     fireEvent.click(screen.getByText("Backend Engineer Summary"));
     fireEvent.click(screen.getByRole("button", { name: /continue/i }));
 
-    await waitFor(() => expect(screen.getByText(/Failed to load full resume/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/Failed to load full resume/i));
     expect(mockResumeApi.getResumeById).toHaveBeenCalledWith(summaryItem.id);
     expect(screen.queryByText(/Paste the Job Description/i)).toBeNull();
 
@@ -695,8 +718,8 @@ describe("SkillGapAnalyzer — summary picker & full GET by ID before analysis",
       items: [summaryItem],
       pagination: { limit: 50, offset: 0, total: 1, hasMore: false },
     });
-    await waitFor(() => expect(screen.getByRole("button", { name: /my resumes/i })).toBeTruthy());
-    fireEvent.click(screen.getByRole("button", { name: /my resumes/i }));
+    await waitFor(() => expect(screen.getByRole("tab", { name: /my resumes/i })).toBeTruthy());
+    activateRadixTab(screen.getByRole("tab", { name: /my resumes/i }));
     await waitFor(() => expect(screen.getByText("Backend Engineer Summary")).toBeTruthy());
     fireEvent.click(screen.getByText("Backend Engineer Summary"));
     fireEvent.click(screen.getByRole("button", { name: /continue/i }));
@@ -704,27 +727,15 @@ describe("SkillGapAnalyzer — summary picker & full GET by ID before analysis",
     expect(mockResumeApi.getResumeById).toHaveBeenCalledTimes(2);
 
     // Step 2: submit a JD and verify complete fetched resume fields are passed into analyzeSkillGap()
-    mockSkillGapApi.analyzeSkillGap.mockResolvedValueOnce({
-      job_title: "Staff Backend Engineer",
-      match_score: 85,
-      matched_skills: ["Node.js"],
-      missing_skills: [],
-      jd_required_skills: ["Node.js"],
-      strengths: ["Strong Node.js"],
-      weaknesses: [],
-      overall_assessment: "Strong match",
-      roadmap: [],
-      resume_tips: [],
+    mockSkillGapApi.analyzeSkillGap.mockResolvedValueOnce(SAMPLE_ANALYSIS_RESULT);
+    mockSkillGapApi.saveSkillGapAnalysis.mockResolvedValueOnce({
+      id: "11111111-2222-4333-8444-555555555555",
     });
-    mockSkillGapApi.saveSkillGapAnalysis.mockResolvedValueOnce({ id: "sg-1" });
 
-    const jdTextarea = screen.getByPlaceholderText(/paste the full job description/i);
-    fireEvent.change(jdTextarea, {
-      target: {
-        value:
-          "We are hiring a Staff Backend Engineer with production Node.js, PostgreSQL, and distributed systems experience.",
-      },
-    });
+    const jdValue =
+      "We are hiring a Staff Backend Engineer with production Node.js, PostgreSQL, and distributed systems experience.";
+    const jdTextarea = screen.getByLabelText(/job description/i);
+    fireEvent.change(jdTextarea, { target: { value: jdValue } });
     fireEvent.click(screen.getByRole("button", { name: /analyze skill gap/i }));
 
     await waitFor(() => expect(mockSkillGapApi.analyzeSkillGap).toHaveBeenCalledTimes(1));
@@ -739,5 +750,687 @@ describe("SkillGapAnalyzer — summary picker & full GET by ID before analysis",
       summary: "Distributed systems engineer",
     });
     expect(passedJd).toContain("Staff Backend Engineer");
+
+    await waitFor(() => {
+      expect(mockSkillGapApi.saveSkillGapAnalysis).toHaveBeenCalledWith({
+        resumeData: passedResume,
+        jobDescription: jdValue,
+        result: SAMPLE_ANALYSIS_RESULT,
+      });
+    });
+
+    // Saved status announces success cleanly without exposing the internal database UUID
+    await waitFor(() => {
+      expect(screen.getByText("Analysis saved to your history.")).toBeTruthy();
+    });
+    expect(screen.queryByText(/11111111-2222-4333-8444-555555555555/)).toBeNull();
+  });
+
+  it("supports keyboard-accessible PDF dropzone, MIME & 10MB validation, same-file reselection, and duplicate parse prevention", async () => {
+    renderSkillGapAnalyzer();
+
+    const fileInput = screen.getByLabelText(/upload resume pdf/i);
+    expect(fileInput.tagName).toBe("INPUT");
+    expect(fileInput.getAttribute("type")).toBe("file");
+    expect(fileInput.getAttribute("accept")).toBe("application/pdf,.pdf");
+
+    const clickSpy = vi.spyOn(fileInput, "click");
+    const dropzone = document.querySelector('[data-slot="pdf-dropzone"]');
+    expect(dropzone).toBeTruthy();
+    expect(dropzone.getAttribute("role")).toBe("button");
+    expect(dropzone.getAttribute("tabindex")).toBe("0");
+
+    // Keyboard activation via Enter and Space
+    fireEvent.keyDown(dropzone, { key: "Enter" });
+    fireEvent.keyDown(dropzone, { key: " " });
+    expect(clickSpy).toHaveBeenCalledTimes(2);
+    clickSpy.mockRestore();
+
+    // Non-PDF rejected even when filename ends in .pdf (MIME checked first)
+    const spoofedFile = new File(["not a pdf"], "spoofed.pdf", { type: "text/plain" });
+    fireEvent.change(fileInput, { target: { files: [spoofedFile] } });
+    expect(screen.getByRole("alert").textContent).toMatch(/Only PDF files/i);
+    expect(screen.getByRole("button", { name: /continue/i }).disabled).toBe(true);
+    expect(mockSkillGapApi.parseResumeWithAI).not.toHaveBeenCalled();
+
+    // Oversized PDF (> 10 MB) rejected
+    const oversizedPdf = new File(["%PDF-1.4"], "huge.pdf", { type: "application/pdf" });
+    Object.defineProperty(oversizedPdf, "size", { value: 10 * 1024 * 1024 + 1 });
+    fireEvent.change(fileInput, { target: { files: [oversizedPdf] } });
+    expect(screen.getByRole("alert").textContent).toMatch(/10 MB maximum/i);
+    expect(screen.getByRole("button", { name: /continue/i }).disabled).toBe(true);
+    expect(mockSkillGapApi.parseResumeWithAI).not.toHaveBeenCalled();
+
+    // Valid PDF accepted and file input resets so same file can be re-selected
+    const validPdf = new File(["%PDF-1.4 resume bytes"], "resume.pdf", { type: "application/pdf" });
+    fireEvent.change(fileInput, { target: { files: [validPdf] } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("resume.pdf")).toBeTruthy();
+    expect(fileInput.value).toBe("");
+
+    // Re-selecting the exact same file works cleanly
+    fireEvent.change(fileInput, { target: { files: [validPdf] } });
+    expect(screen.getByText("resume.pdf")).toBeTruthy();
+    expect(fileInput.value).toBe("");
+
+    // Duplicate parse prevention on rapid double-click + accessible status while parsing
+    let resolveParse;
+    mockSkillGapApi.parseResumeWithAI.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveParse = resolve; })
+    );
+
+    const continueBtn = screen.getByRole("button", { name: /continue/i });
+    expect(continueBtn.disabled).toBe(false);
+    fireEvent.click(continueBtn);
+    fireEvent.click(continueBtn);
+
+    expect(mockSkillGapApi.parseResumeWithAI).toHaveBeenCalledTimes(1);
+    expect(mockSkillGapApi.parseResumeWithAI).toHaveBeenCalledWith(validPdf);
+
+    const parseStatus = await screen.findByRole("status");
+    expect(parseStatus.getAttribute("aria-live")).toBe("polite");
+    expect(parseStatus.textContent).toMatch(/Parsing your resume with AI/i);
+
+    await act(async () => {
+      resolveParse({
+        name: "Jane Doe",
+        role: "Frontend Engineer",
+        skills: ["React"],
+        experience_years: 4,
+        experience: [],
+        education: [],
+        summary: "UI specialist",
+      });
+    });
+
+    await waitFor(() => expect(screen.getByText(/Paste the Job Description/i)).toBeTruthy());
+  });
+
+  it("renders accessible Radix source tabs with keyboard navigation and distinct loading, error/retry, and empty states", async () => {
+    let rejectFirstLoad;
+    mockResumeApi.listResumes
+      .mockImplementationOnce(
+        () => new Promise((_, reject) => { rejectFirstLoad = reject; })
+      )
+      .mockResolvedValueOnce({
+        items: [],
+        pagination: { limit: 50, offset: 0, total: 0, hasMore: false },
+      })
+      .mockResolvedValueOnce({
+        items: [
+          {
+            id: "00000000-0000-4000-8000-000000000020",
+            title: "Recovered Resume",
+            full_name: "Grace Hopper",
+            role: "Principal Engineer",
+            updated_at: "2026-06-05T00:00:00Z",
+          },
+        ],
+        pagination: { limit: 50, offset: 0, total: 1, hasMore: false },
+      });
+
+    renderSkillGapAnalyzer();
+
+    // Radix Tabs semantics & visible mobile labels
+    const tablist = screen.getByRole("tablist", { name: "Resume source" });
+    const uploadTab = within(tablist).getByRole("tab", { name: /upload pdf/i });
+    const savedTab = within(tablist).getByRole("tab", { name: /my resumes/i });
+    expect(uploadTab.getAttribute("aria-selected")).toBe("true");
+    expect(savedTab.getAttribute("aria-selected")).toBe("false");
+    expect(uploadTab.querySelector("span").className).not.toContain("hidden");
+    expect(savedTab.querySelector("span").className).not.toContain("hidden");
+
+    const initialPanel = screen.getByRole("tabpanel");
+    expect(uploadTab.getAttribute("aria-controls")).toBe(initialPanel.getAttribute("id"));
+
+    // Keyboard ArrowRight switches to "My Resumes"
+    uploadTab.focus();
+    fireEvent.keyDown(uploadTab, { key: "ArrowRight" });
+
+    await waitFor(() => expect(savedTab.getAttribute("aria-selected")).toBe("true"));
+    expect(mockResumeApi.listResumes).toHaveBeenCalledWith({
+      view: "summary",
+      limit: 50,
+      offset: 0,
+    });
+
+    // Loading state renders accessible status & skeletons
+    const loadingStatus = screen.getByRole("status");
+    expect(loadingStatus.getAttribute("aria-live")).toBe("polite");
+    expect(loadingStatus.textContent).toMatch(/Loading your resumes/i);
+    expect(document.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
+
+    // Failed request renders explicit error state with Retry (NOT empty state)
+    await act(async () => {
+      rejectFirstLoad(new Error("Resume service unavailable"));
+    });
+
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/Resume service unavailable/i));
+    expect(screen.queryByText(/No resumes found/i)).toBeNull();
+
+    // Retry returns empty list -> renders EmptyState
+    fireEvent.click(screen.getByRole("button", { name: /retry/i }));
+    await waitFor(() => expect(screen.getByText("No resumes found")).toBeTruthy());
+    expect(screen.getByRole("button", { name: /build my resume/i })).toBeTruthy();
+
+    // Keyboard ArrowLeft back to Upload PDF, then ArrowRight to My Resumes -> loads populated list
+    savedTab.focus();
+    fireEvent.keyDown(savedTab, { key: "ArrowLeft" });
+    await waitFor(() => expect(uploadTab.getAttribute("aria-selected")).toBe("true"));
+    fireEvent.keyDown(uploadTab, { key: "ArrowRight" });
+    await waitFor(() => expect(screen.getByText("Recovered Resume")).toBeTruthy());
+  });
+
+  it("enforces Job Description label association, 50-char validation, character counter, duplicate analysis prevention, and save failure alert", async () => {
+    const parsedResume = {
+      name: "Alan Turing",
+      role: "Research Engineer",
+      skills: ["Python", "Algorithms"],
+      experience_years: 6,
+      experience: [],
+      education: [],
+      summary: "Researcher",
+    };
+    mockSkillGapApi.parseResumeWithAI.mockResolvedValueOnce(parsedResume);
+
+    renderSkillGapAnalyzer();
+
+    const fileInput = screen.getByLabelText(/upload resume pdf/i);
+    const pdf = new File(["%PDF-1.4"], "turing.pdf", { type: "application/pdf" });
+    fireEvent.change(fileInput, { target: { files: [pdf] } });
+    fireEvent.click(screen.getByRole("button", { name: /continue/i }));
+
+    const jdTextarea = await screen.findByLabelText(/job description/i);
+    expect(jdTextarea.tagName).toBe("TEXTAREA");
+    expect(jdTextarea.getAttribute("aria-describedby")).toBeTruthy();
+
+    const counter = document.querySelector('[data-slot="jd-char-count"]');
+    expect(counter.textContent).toBe("0 / 50 min chars");
+    expect(screen.getByRole("button", { name: /analyze skill gap/i }).disabled).toBe(true);
+
+    // Below 50 chars: marks aria-invalid, updates counter & remaining chars, keeps button disabled
+    fireEvent.change(jdTextarea, { target: { value: "Short JD text" } });
+    expect(counter.textContent).toBe("13 / 50 min chars");
+    expect(jdTextarea.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByText(/37 more needed/i)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /analyze skill gap/i }).disabled).toBe(true);
+
+    // At/above 50 chars: clears aria-invalid, enables button
+    const validJd =
+      "Seeking a Senior Research Engineer with deep Python, distributed systems, and machine learning expertise.";
+    fireEvent.change(jdTextarea, { target: { value: validJd } });
+    expect(counter.textContent).toBe(`${validJd.length} / 50 min chars`);
+    expect(jdTextarea.getAttribute("aria-invalid")).toBeNull();
+    expect(screen.getByText(/Ready to analyze/i)).toBeTruthy();
+
+    let resolveAnalyze;
+    mockSkillGapApi.analyzeSkillGap.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveAnalyze = resolve; })
+    );
+    mockSkillGapApi.saveSkillGapAnalysis.mockRejectedValueOnce(new Error("Save failed"));
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const analyzeBtn = screen.getByRole("button", { name: /analyze skill gap/i });
+    expect(analyzeBtn.disabled).toBe(false);
+
+    // Rapid double-click must only trigger one analyzeSkillGap call
+    fireEvent.click(analyzeBtn);
+    fireEvent.click(analyzeBtn);
+
+    expect(mockSkillGapApi.analyzeSkillGap).toHaveBeenCalledTimes(1);
+    expect(mockSkillGapApi.analyzeSkillGap).toHaveBeenCalledWith(parsedResume, validJd);
+
+    // Accessible status announced during analysis
+    const analyzingStatus = screen.getByRole("status");
+    expect(analyzingStatus.getAttribute("aria-live")).toBe("polite");
+    expect(analyzingStatus.textContent).toMatch(/Analyzing your resume/i);
+
+    await act(async () => {
+      resolveAnalyze(SAMPLE_ANALYSIS_RESULT);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toMatch(/couldn't save to history/i);
+    });
+    expect(screen.getByText("Staff Backend Engineer")).toBeTruthy();
+    consoleErrorSpy.mockRestore();
+  });
+
+  it("ignores stale saved-resume responses, cleans up safely on unmount, and respects prefers-reduced-motion", async () => {
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query) => ({
+      matches: query === "(prefers-reduced-motion: reduce)",
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    try {
+      let resolveStaleResumes;
+      let resolveFreshResumes;
+      mockResumeApi.listResumes
+        .mockImplementationOnce(
+          () => new Promise((resolve) => { resolveStaleResumes = resolve; })
+        )
+        .mockImplementationOnce(
+          () => new Promise((resolve) => { resolveFreshResumes = resolve; })
+        );
+
+      const { unmount } = renderSkillGapAnalyzer();
+
+      // Reduced-motion container renders cleanly
+      const step1 = document.querySelector('[data-slot="analyzer-step-1"]');
+      expect(step1.getAttribute("data-reduced-motion")).toBe("true");
+
+      const uploadTab = screen.getByRole("tab", { name: /upload pdf/i });
+      const savedTab = screen.getByRole("tab", { name: /my resumes/i });
+
+      // Trigger first saved-resume load, switch away, then trigger a second load
+      activateRadixTab(savedTab);
+      activateRadixTab(uploadTab);
+      activateRadixTab(savedTab);
+
+      await act(async () => {
+        resolveFreshResumes({
+          items: [
+            {
+              id: "00000000-0000-4000-8000-000000000099",
+              title: "Fresh Resume",
+              full_name: "Fresh User",
+              role: "Engineer",
+              updated_at: "2026-06-10T00:00:00Z",
+            },
+          ],
+        });
+      });
+      await waitFor(() => expect(screen.getByText("Fresh Resume")).toBeTruthy());
+
+      // Stale earlier response arrives late -> must NOT overwrite fresh results
+      await act(async () => {
+        resolveStaleResumes({
+          items: [
+            {
+              id: "00000000-0000-4000-8000-000000000001",
+              title: "Stale Resume",
+              full_name: "Stale User",
+              role: "Old Role",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+          ],
+        });
+      });
+      expect(screen.getByText("Fresh Resume")).toBeTruthy();
+      expect(screen.queryByText("Stale Resume")).toBeNull();
+
+      // Start an in-flight getResumeById and unmount before it settles
+      let resolveGetById;
+      mockResumeApi.getResumeById.mockImplementationOnce(
+        () => new Promise((resolve) => { resolveGetById = resolve; })
+      );
+      fireEvent.click(screen.getByText("Fresh Resume"));
+      fireEvent.click(screen.getByRole("button", { name: /continue/i }));
+      expect(mockResumeApi.getResumeById).toHaveBeenCalledTimes(1);
+
+      unmount();
+
+      // Settling after unmount must not throw
+      await act(async () => {
+        resolveGetById({
+          id: "00000000-0000-4000-8000-000000000099",
+          full_name: "Fresh User",
+          role: "Engineer",
+          content: { skills: ["React"] },
+        });
+      });
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
+  });
+
+  it("opens PDF file picker exactly once per gesture (click, Enter, Space, Label), excludes hidden input from Tab order, and validates drag-and-drop", async () => {
+    renderSkillGapAnalyzer();
+
+    const fileInput = screen.getByLabelText(/upload resume pdf/i);
+    const labelEl = screen.getByText("Upload resume PDF");
+    const dropzone = document.querySelector('[data-slot="pdf-dropzone"]');
+
+    // Hidden input is excluded from sequential keyboard navigation; dropzone is the single focus stop
+    expect(fileInput.getAttribute("tabindex")).toBe("-1");
+    expect(dropzone.getAttribute("role")).toBe("button");
+    expect(dropzone.getAttribute("tabindex")).toBe("0");
+
+    const clickSpy = vi.spyOn(fileInput, "click");
+
+    // Mouse click on dropzone -> exactly once
+    fireEvent.click(dropzone);
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+
+    // Enter key on dropzone -> exactly once
+    clickSpy.mockClear();
+    fireEvent.keyDown(dropzone, { key: "Enter" });
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+
+    // Space key on dropzone -> exactly once
+    clickSpy.mockClear();
+    fireEvent.keyDown(dropzone, { key: " " });
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+
+    // Label click activates associated input natively without bubbling to dropzone duplicate click
+    clickSpy.mockClear();
+    fireEvent.click(labelEl);
+    expect(clickSpy.mock.calls.length).toBeLessThanOrEqual(1);
+    clickSpy.mockRestore();
+
+    // Drag-and-drop invalid file (non-PDF) -> alert shown, Continue remains disabled
+    const badImage = new File(["png"], "photo.png", { type: "image/png" });
+    fireEvent.dragOver(dropzone, { dataTransfer: { files: [badImage] } });
+    fireEvent.drop(dropzone, { dataTransfer: { files: [badImage] } });
+    expect(screen.getByRole("alert").textContent).toMatch(/Only PDF files/i);
+    expect(screen.getByRole("button", { name: /continue/i }).disabled).toBe(true);
+
+    // Drag-and-drop oversized PDF (>10 MB) -> alert shown, Continue remains disabled
+    const bigPdf = new File(["%PDF-1.4"], "big.pdf", { type: "application/pdf" });
+    Object.defineProperty(bigPdf, "size", { value: 10 * 1024 * 1024 + 1 });
+    fireEvent.drop(dropzone, { dataTransfer: { files: [bigPdf] } });
+    expect(screen.getByRole("alert").textContent).toMatch(/10 MB maximum/i);
+    expect(screen.getByRole("button", { name: /continue/i }).disabled).toBe(true);
+
+    // Drag-and-drop valid PDF -> accepted, error cleared, Continue enabled
+    const droppedPdf = new File(["%PDF-1.4 valid"], "dropped-resume.pdf", { type: "application/pdf" });
+    fireEvent.drop(dropzone, { dataTransfer: { files: [droppedPdf] } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("dropped-resume.pdf")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /continue/i }).disabled).toBe(false);
+  });
+
+  it("releases parse and analyze locks after rejections, preserves newer lock across reset/late-save, and blocks same-tick Analyze+Back", async () => {
+    const parsedResume = {
+      name: "Katherine Johnson",
+      role: "Systems Analyst",
+      skills: ["Math", "Orbital Mechanics"],
+      experience_years: 8,
+      experience: [],
+      education: [],
+      summary: "Trajectory lead",
+    };
+
+    // 1. parseResumeWithAI rejection -> alert shown -> lock released -> retry succeeds
+    mockSkillGapApi.parseResumeWithAI
+      .mockRejectedValueOnce(new Error("PDF parser timeout"))
+      .mockResolvedValueOnce(parsedResume)
+      .mockResolvedValueOnce(parsedResume);
+
+    renderSkillGapAnalyzer();
+
+    const pdf = new File(["%PDF-1.4"], "kj.pdf", { type: "application/pdf" });
+    fireEvent.change(screen.getByLabelText(/upload resume pdf/i), { target: { files: [pdf] } });
+    fireEvent.click(screen.getByRole("button", { name: /continue/i }));
+
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/PDF parser timeout/i));
+    expect(screen.queryByText(/Paste the Job Description/i)).toBeNull();
+
+    // Retry after rejection -> lock was released, advances to Step 2
+    fireEvent.change(screen.getByLabelText(/upload resume pdf/i), { target: { files: [pdf] } });
+    fireEvent.click(screen.getByRole("button", { name: /continue/i }));
+    const jdTextarea = await screen.findByLabelText(/job description/i);
+    expect(mockSkillGapApi.parseResumeWithAI).toHaveBeenCalledTimes(2);
+
+    const validJd =
+      "We are seeking a Lead Systems Analyst with deep mathematical modeling, trajectory analysis, and software validation experience.";
+    fireEvent.change(jdTextarea, { target: { value: validJd } });
+
+    // 2. analyzeSkillGap rejection -> alert shown -> lock released -> retry succeeds
+    mockSkillGapApi.analyzeSkillGap
+      .mockRejectedValueOnce(new Error("Analyzer overloaded"))
+      .mockResolvedValueOnce(SAMPLE_ANALYSIS_RESULT);
+
+    let resolveOldSave;
+    mockSkillGapApi.saveSkillGapAnalysis.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveOldSave = resolve; })
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /analyze skill gap/i }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/Analyzer overloaded/i));
+    expect(screen.getByRole("button", { name: /analyze skill gap/i }).disabled).toBe(false);
+
+    // Retry analysis -> succeeds and enters Step 3 while old saveSkillGapAnalysis remains pending
+    fireEvent.click(screen.getByRole("button", { name: /analyze skill gap/i }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /new analysis/i })).toBeTruthy());
+    expect(mockSkillGapApi.saveSkillGapAnalysis).toHaveBeenCalledTimes(1);
+
+    // 3. Reset while old save is pending, start a brand-new analysis, then settle old save late
+    fireEvent.click(screen.getByRole("button", { name: /new analysis/i }));
+    await waitFor(() => expect(screen.getByText(/Choose Your Resume/i)).toBeTruthy());
+
+    fireEvent.change(screen.getByLabelText(/upload resume pdf/i), { target: { files: [pdf] } });
+    fireEvent.click(screen.getByRole("button", { name: /continue/i }));
+    const jdTextarea2 = await screen.findByLabelText(/job description/i);
+    fireEvent.change(jdTextarea2, { target: { value: validJd } });
+
+    let resolveSecondAnalysis;
+    mockSkillGapApi.analyzeSkillGap.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveSecondAnalysis = resolve; })
+    );
+    mockSkillGapApi.saveSkillGapAnalysis.mockResolvedValueOnce({ id: "sg-new" });
+
+    // 4. Same-tick Analyze + Back must NOT navigate away or trigger overlapping requests
+    const analyzeBtn2 = screen.getByRole("button", { name: /analyze skill gap/i });
+    const backBtn2 = screen.getByRole("button", { name: /back/i });
+    fireEvent.click(analyzeBtn2);
+    fireEvent.click(backBtn2);
+
+    expect(mockSkillGapApi.analyzeSkillGap).toHaveBeenCalledTimes(3);
+    expect(screen.getByText(/Paste the Job Description/i)).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toMatch(/Analyzing your resume/i);
+
+    // Settle the old superseded save while the second analysis is still in flight
+    await act(async () => {
+      resolveOldSave({ id: "sg-stale" });
+    });
+
+    // Newer analysis lock and loading state MUST remain active (not cleared by old save's finally)
+    expect(screen.getByRole("status").textContent).toMatch(/Analyzing your resume/i);
+    expect(screen.getByRole("button", { name: /analyzing/i }).disabled).toBe(true);
+    expect(screen.getByRole("button", { name: /back/i }).disabled).toBe(true);
+    expect(screen.queryByText("Analysis saved to your history.")).toBeNull();
+    expect(mockSkillGapApi.analyzeSkillGap).toHaveBeenCalledTimes(3);
+
+    // Completing the second analysis transitions cleanly to Step 3 and saves
+    await act(async () => {
+      resolveSecondAnalysis(SAMPLE_ANALYSIS_RESULT);
+    });
+    await waitFor(() => expect(screen.getByText("Analysis saved to your history.")).toBeTruthy());
+  });
+
+  it("disables Continue during saved-resume reload/error, deduplicates rapid Retry clicks, and ignores stale rejections", async () => {
+    const resumeA = {
+      id: "00000000-0000-4000-8000-000000000031",
+      title: "Platform Resume",
+      full_name: "Linus Torvalds",
+      role: "Kernel Lead",
+      updated_at: "2026-06-08T00:00:00Z",
+    };
+
+    let rejectReload;
+    let resolveRetry;
+    let rejectStaleTabLoad;
+    let resolveFreshTabLoad;
+
+    mockResumeApi.listResumes
+      // Initial load succeeds
+      .mockResolvedValueOnce({ items: [resumeA] })
+      // Reload after switching away & back stays pending then fails
+      .mockImplementationOnce(
+        () => new Promise((_, reject) => { rejectReload = reject; })
+      )
+      // Retry succeeds with resumeA again
+      .mockImplementationOnce(
+        () => new Promise((resolve) => { resolveRetry = resolve; })
+      )
+      // Stale request (will reject late)
+      .mockImplementationOnce(
+        () => new Promise((_, reject) => { rejectStaleTabLoad = reject; })
+      )
+      // Newer request succeeds before stale rejection arrives
+      .mockImplementationOnce(
+        () => new Promise((resolve) => { resolveFreshTabLoad = resolve; })
+      );
+
+    renderSkillGapAnalyzer();
+
+    const uploadTab = screen.getByRole("tab", { name: /upload pdf/i });
+    const savedTab = screen.getByRole("tab", { name: /my resumes/i });
+
+    // Select a saved resume -> Continue becomes enabled
+    activateRadixTab(savedTab);
+    await waitFor(() => expect(screen.getByText("Platform Resume")).toBeTruthy());
+    fireEvent.click(screen.getByText("Platform Resume"));
+    expect(screen.getByRole("button", { name: /continue/i }).disabled).toBe(false);
+
+    // Switch to Upload PDF, then back to My Resumes while reload is pending -> Continue MUST be disabled
+    activateRadixTab(uploadTab);
+    activateRadixTab(savedTab);
+    expect(screen.getByRole("status").textContent).toMatch(/Loading your resumes/i);
+    expect(screen.getByRole("button", { name: /continue/i }).disabled).toBe(true);
+
+    // Reload fails -> Continue stays disabled in error state
+    await act(async () => {
+      rejectReload(new Error("Temporary summary failure"));
+    });
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/Temporary summary failure/i));
+    expect(screen.getByRole("button", { name: /continue/i }).disabled).toBe(true);
+
+    // Rapid same-tick double-click on Retry -> must issue only ONE additional listResumes call
+    const retryBtn = screen.getByRole("button", { name: /retry/i });
+    const callsBeforeRetry = mockResumeApi.listResumes.mock.calls.length;
+    fireEvent.click(retryBtn);
+    fireEvent.click(retryBtn);
+    expect(mockResumeApi.listResumes).toHaveBeenCalledTimes(callsBeforeRetry + 1);
+
+    await act(async () => {
+      resolveRetry({ items: [resumeA] });
+    });
+    await waitFor(() => expect(screen.getByText("Platform Resume")).toBeTruthy());
+
+    // Stale rejection arriving after a newer successful load must NOT overwrite fresh results
+    activateRadixTab(uploadTab);
+    activateRadixTab(savedTab); // starts stale request (will reject late)
+    activateRadixTab(uploadTab);
+    activateRadixTab(savedTab); // starts fresh request (will resolve)
+
+    await act(async () => {
+      resolveFreshTabLoad({ items: [resumeA] });
+    });
+    await waitFor(() => expect(screen.getByText("Platform Resume")).toBeTruthy());
+
+    await act(async () => {
+      rejectStaleTabLoad(new Error("Stale timeout"));
+    });
+    expect(screen.getByText("Platform Resume")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("completes the saved-resume workflow cleanly under React.StrictMode and cleans up in-flight listResumes and analyzeSkillGap on unmount", async () => {
+    const strictSummary = {
+      id: "00000000-0000-4000-8000-000000000041",
+      title: "StrictMode Resume",
+      full_name: "Margaret Hamilton",
+      role: "Director of Software",
+      updated_at: "2026-06-12T00:00:00Z",
+    };
+    const strictFull = {
+      ...strictSummary,
+      content: {
+        summary: "<p>Fault-tolerant flight software</p>",
+        skills: [{ id: "s1", name: "Systems Engineering", level: 3 }],
+        experience: [{ id: "e1", title: "Director", company: "MIT" }],
+        education: [{ id: "ed1", degree: "B.A. Math", school: "Earlham" }],
+      },
+    };
+
+    mockResumeApi.listResumes.mockResolvedValue({ items: [strictSummary] });
+    mockResumeApi.getResumeById.mockResolvedValueOnce(strictFull);
+    mockSkillGapApi.analyzeSkillGap.mockResolvedValueOnce(SAMPLE_ANALYSIS_RESULT);
+    mockSkillGapApi.saveSkillGapAnalysis.mockResolvedValueOnce({ id: "sg-strict" });
+
+    const { unmount: unmountStrict } = render(
+      <React.StrictMode>
+        <ToastProvider>
+          <MemoryRouter initialEntries={["/skill-gap"]}>
+            <Routes>
+              <Route path="/skill-gap" element={<SkillGapAnalyzer />} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </React.StrictMode>
+    );
+
+    activateRadixTab(screen.getByRole("tab", { name: /my resumes/i }));
+    await waitFor(() => expect(screen.getByText("StrictMode Resume")).toBeTruthy());
+    fireEvent.click(screen.getByText("StrictMode Resume"));
+    fireEvent.click(screen.getByRole("button", { name: /continue/i }));
+
+    const jdInput = await screen.findByLabelText(/job description/i);
+    expect(mockResumeApi.getResumeById).toHaveBeenCalledWith(strictSummary.id);
+    fireEvent.change(jdInput, {
+      target: {
+        value:
+          "Looking for a Director of Software experienced in fault-tolerant real-time systems engineering and mission-critical software.",
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /analyze skill gap/i }));
+    await waitFor(() => expect(screen.getByText("Analysis saved to your history.")).toBeTruthy());
+    unmountStrict();
+
+    // Unmount during in-flight listResumes
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    let resolvePendingList;
+    mockResumeApi.listResumes.mockImplementationOnce(
+      () => new Promise((resolve) => { resolvePendingList = resolve; })
+    );
+    const { unmount: unmountList } = renderSkillGapAnalyzer();
+    activateRadixTab(screen.getByRole("tab", { name: /my resumes/i }));
+    unmountList();
+    await act(async () => {
+      resolvePendingList({ items: [strictSummary] });
+    });
+
+    // Unmount during in-flight analyzeSkillGap
+    mockSkillGapApi.parseResumeWithAI.mockResolvedValueOnce({
+      name: "Margaret Hamilton",
+      role: "Director",
+      skills: ["Systems Engineering"],
+      experience_years: 10,
+      experience: [],
+      education: [],
+      summary: "",
+    });
+    let resolvePendingAnalyze;
+    mockSkillGapApi.analyzeSkillGap.mockImplementationOnce(
+      () => new Promise((resolve) => { resolvePendingAnalyze = resolve; })
+    );
+    const { unmount: unmountAnalyze } = renderSkillGapAnalyzer();
+    const pdf = new File(["%PDF-1.4"], "mh.pdf", { type: "application/pdf" });
+    fireEvent.change(screen.getByLabelText(/upload resume pdf/i), { target: { files: [pdf] } });
+    fireEvent.click(screen.getByRole("button", { name: /continue/i }));
+    const jdInput2 = await screen.findByLabelText(/job description/i);
+    fireEvent.change(jdInput2, {
+      target: {
+        value:
+          "Looking for a Director of Software experienced in fault-tolerant real-time systems engineering and mission-critical software.",
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /analyze skill gap/i }));
+    unmountAnalyze();
+    await act(async () => {
+      resolvePendingAnalyze(SAMPLE_ANALYSIS_RESULT);
+    });
+
+    expect(consoleErrorSpy).not.toHaveBeenCalled();
+    consoleErrorSpy.mockRestore();
   });
 });

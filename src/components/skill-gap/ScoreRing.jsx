@@ -1,42 +1,83 @@
 import React from "react";
+import { cn } from "@/lib/utils";
 
-export default function ScoreRing({ score = 0, size = 120 }) {
-  const numeric = Number.isFinite(Number(score)) ? Number(score) : 0;
-  const clamped = Math.max(0, Math.min(100, Math.round(numeric)));
+function normalizeScore(score) {
+  if (score === null || score === undefined || score === "") return 0;
+  const numeric = Number(score);
+  if (!Number.isFinite(numeric)) return 0;
+  return Math.max(0, Math.min(100, Math.round(numeric)));
+}
+
+export default function ScoreRing({ score = 0, size = 120, className }) {
+  const clamped = normalizeScore(score);
   const r = 42;
   const circ = 2 * Math.PI * r;
   const offset = circ - (clamped / 100) * circ;
-  const color = clamped >= 75 ? "#22c55e" : clamped >= 50 ? "#f97316" : "#ef4444";
+
+  const tone =
+    clamped >= 75
+      ? {
+          arc: "var(--success)",
+          text: "var(--success-soft-foreground)",
+          level: "strong",
+        }
+      : clamped >= 50
+        ? {
+            arc: "var(--primary)",
+            text: "var(--primary-soft-foreground)",
+            level: "moderate",
+          }
+        : {
+            arc: "var(--destructive)",
+            text: "var(--destructive-soft-foreground)",
+            level: "low",
+          };
 
   return (
     <svg
       width={size}
       height={size}
       viewBox="0 0 100 100"
-      className="rotate-[-90deg]"
+      role="img"
       aria-label={`Match score ${clamped}%`}
+      data-slot="score-ring"
+      data-tone={tone.level}
+      className={cn("h-auto max-w-full shrink-0", className)}
     >
-      <circle cx="50" cy="50" r={r} fill="none" stroke="#f1f5f9" strokeWidth="10" />
       <circle
         cx="50"
         cy="50"
         r={r}
         fill="none"
-        stroke={color}
+        stroke="var(--border)"
+        strokeWidth="10"
+        aria-hidden="true"
+      />
+      <circle
+        cx="50"
+        cy="50"
+        r={r}
+        fill="none"
+        stroke={tone.arc}
         strokeWidth="10"
         strokeDasharray={circ}
         strokeDashoffset={offset}
         strokeLinecap="round"
-        style={{ transition: "stroke-dashoffset 1s ease" }}
+        transform="rotate(-90 50 50)"
+        aria-hidden="true"
+        data-slot="score-ring-arc"
+        className="transition-[stroke-dashoffset] duration-700 ease-out motion-reduce:transition-none"
       />
       <text
         x="50"
-        y="54"
+        y="50"
         textAnchor="middle"
-        fill={color}
+        dominantBaseline="central"
+        fill={tone.text}
         fontSize="20"
         fontWeight="700"
-        className="rotate-90 origin-center"
+        aria-hidden="true"
+        className="font-mono tabular-nums"
       >
         {clamped}%
       </text>

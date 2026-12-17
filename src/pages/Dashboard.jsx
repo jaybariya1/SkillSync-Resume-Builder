@@ -1,14 +1,18 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
 import ResumePreview from "../components/resume/ResumePreview.jsx";
 import AppHeader from "../components/navigation/AppHeader.jsx";
 import { Button } from "../components/ui/button.jsx";
+import { Badge } from "../components/ui/badge.jsx";
+import { Card, CardContent } from "../components/ui/card.jsx";
+import { Skeleton } from "../components/ui/skeleton.jsx";
+import { EmptyState } from "../components/ui/empty-state.jsx";
 import {
   Plus, FileText, Edit3, Trash2, Copy, Search,
   Sparkles, Briefcase, TrendingUp, BarChart2, Target,
   Download, ChevronDown, CheckCircle2, XCircle, AlertCircle,
-  Clock, ChevronLeft, ChevronRight, Zap,
+  Clock, ChevronLeft, ChevronRight, Zap, RefreshCw,
 } from "lucide-react";
 import { loadSkillGapAnalyses } from "../services/skillGapAnalyzer";
 import { createResume, deleteResume, getResumeById, listResumes } from "../services/resumeApi";
@@ -252,121 +256,204 @@ function ResumeCard({ resume, onEdit, onDelete, onDuplicate }) {
 
 // ─── Skill Gap Card ───────────────────────────────────────────────────────────
 
-function ScoreArc({ score }) {
+function normalizeSkillGapScore(score) {
+  if (score === null || score === undefined || score === "") return 0;
+  const numeric = Number(score);
+  if (!Number.isFinite(numeric)) return 0;
+  return Math.max(0, Math.min(100, Math.round(numeric)));
+}
+
+function formatSkillGapDate(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleDateString("en-US", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+function ScoreArc({ score = 0 }) {
+  const clamped = normalizeSkillGapScore(score);
   const size = 64;
   const r = 26;
   const circ = 2 * Math.PI * r;
-  const offset = circ - (score / 100) * circ;
-  const color = score >= 75 ? "#22c55e" : score >= 50 ? "#f97316" : "#ef4444";
+  const offset = circ - (clamped / 100) * circ;
+  const tone =
+    clamped >= 75
+      ? {
+          arc: "var(--success)",
+          text: "var(--success-soft-foreground)",
+          level: "strong",
+        }
+      : clamped >= 50
+        ? {
+            arc: "var(--primary)",
+            text: "var(--primary-soft-foreground)",
+            level: "moderate",
+          }
+        : {
+            arc: "var(--destructive)",
+            text: "var(--destructive-soft-foreground)",
+            level: "low",
+          };
+
   return (
-    <svg width={size} height={size} viewBox="0 0 64 64">
-      <circle cx="32" cy="32" r={r} fill="none" stroke="#f1f5f9" strokeWidth="7" />
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 64 64"
+      role="img"
+      aria-label={`Match score ${clamped}%`}
+      data-slot="score-arc"
+      data-tone={tone.level}
+      className="h-auto max-w-full shrink-0"
+    >
       <circle
-        cx="32" cy="32" r={r} fill="none"
-        stroke={color} strokeWidth="7"
-        strokeDasharray={circ} strokeDashoffset={offset}
-        strokeLinecap="round"
-        style={{ transformOrigin: "center", transform: "rotate(-90deg)", transition: "stroke-dashoffset 0.8s ease" }}
+        cx="32"
+        cy="32"
+        r={r}
+        fill="none"
+        stroke="var(--border)"
+        strokeWidth="6.5"
+        aria-hidden="true"
       />
-      <text x="32" y="36" textAnchor="middle" fontSize="13" fontWeight="700" fill={color} fontFamily="inherit">
-        {score}%
+      <circle
+        cx="32"
+        cy="32"
+        r={r}
+        fill="none"
+        stroke={tone.arc}
+        strokeWidth="6.5"
+        strokeDasharray={circ}
+        strokeDashoffset={offset}
+        strokeLinecap="round"
+        transform="rotate(-90 32 32)"
+        aria-hidden="true"
+        data-slot="score-arc-progress"
+        className="transition-[stroke-dashoffset] duration-700 ease-out motion-reduce:transition-none"
+      />
+      <text
+        x="32"
+        y="32"
+        textAnchor="middle"
+        dominantBaseline="central"
+        fontSize="13"
+        fontWeight="700"
+        fill={tone.text}
+        aria-hidden="true"
+        className="font-mono tabular-nums"
+      >
+        {clamped}%
       </text>
     </svg>
   );
 }
 
 function SkillGapCard({ analysis, onClick }) {
-  const matched = (analysis.matched_skills || []).length;
-  const missing = (analysis.missing_skills || []).length;
-  const total = matched + missing;
-  const score = analysis.match_score ?? 0;
-  const scoreColor = score >= 75 ? "text-green-600" : score >= 50 ? "text-orange-500" : "text-red-500";
-  const scoreBg = score >= 75 ? "bg-green-50 border-green-100" : score >= 50 ? "bg-orange-50 border-orange-100" : "bg-red-50 border-red-100";
+  const matched = Array.isArray(analysis.matched_skills)
+    ? analysis.matched_skills.length
+    : 0;
+  const missingList = Array.isArray(analysis.missing_skills)
+    ? analysis.missing_skills
+    : [];
+  const missing = missingList.length;
+  const score = normalizeSkillGapScore(analysis.match_score);
+  const jobTitle = analysis.job_title || "Untitled Role";
+  const dateLabel = formatSkillGapDate(analysis.created_at);
 
-  const topMissing = (analysis.missing_skills || [])
-    .filter(s => (typeof s === "object" ? s.priority === "high" : true))
+  const topMissing = missingList
+    .filter((s) => (typeof s === "object" && s !== null ? s.priority === "high" : true))
     .slice(0, 3);
 
   return (
-    <div
+    <button
+      type="button"
+      data-slot="skill-gap-card"
       onClick={onClick}
-      className="group relative bg-white border border-gray-200 rounded-2xl p-5 hover:border-orange-300 hover:shadow-md transition-all duration-200 cursor-pointer overflow-hidden"
+      className="group relative flex w-full cursor-pointer flex-col overflow-hidden rounded-xl border border-border bg-card p-5 text-left shadow-xs transition-[border-color,box-shadow] duration-150 outline-none hover:border-primary/40 hover:shadow-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background motion-reduce:transition-none"
     >
-      {/* Subtle background accent */}
-      <div className="absolute inset-0 bg-gradient-to-br from-orange-50/40 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none" />
-
       {/* Header row */}
-      <div className="flex items-start justify-between gap-3 mb-4">
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 mb-1">
-            <Briefcase className="h-3.5 w-3.5 text-orange-400 flex-shrink-0" />
-            <span className="text-xs text-orange-500 font-semibold uppercase tracking-wide truncate">
-              {analysis.job_title || "Untitled Role"}
+      <span className="mb-4 flex w-full items-start justify-between gap-3">
+        <span className="min-w-0 flex-1">
+          <span className="mb-1 flex items-center gap-2">
+            <Briefcase className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+            <span className="truncate font-heading text-xs font-semibold tracking-wide text-primary uppercase">
+              {jobTitle}
             </span>
-          </div>
-          <p className="text-sm text-gray-400 flex items-center gap-1">
-            <Clock className="h-3 w-3" />
-            {new Date(analysis.created_at).toLocaleDateString("en-US", { day: "numeric", month: "short", year: "numeric" })}
-          </p>
-        </div>
+          </span>
+          {dateLabel && (
+            <span className="flex items-center gap-1 font-sans text-xs text-muted-foreground">
+              <Clock className="size-3 shrink-0" aria-hidden="true" />
+              <span>{dateLabel}</span>
+            </span>
+          )}
+        </span>
         <ScoreArc score={score} />
-      </div>
+      </span>
 
       {/* Candidate role pill */}
       {analysis.candidate_role && (
-        <div className="mb-3">
-          <span className="inline-flex items-center gap-1.5 text-xs bg-gray-100 text-gray-600 px-2.5 py-1 rounded-full font-medium">
+        <span className="mb-3 block">
+          <Badge variant="secondary" className="rounded-full">
             {analysis.candidate_role}
-          </span>
-        </div>
+          </Badge>
+        </span>
       )}
 
       {/* Skill counts */}
-      <div className="flex gap-3 mb-4">
-        <div className="flex items-center gap-1.5 text-xs text-green-600 bg-green-50 px-2.5 py-1.5 rounded-lg border border-green-100 font-medium">
-          <CheckCircle2 className="h-3.5 w-3.5" />
-          {matched} matched
-        </div>
-        <div className="flex items-center gap-1.5 text-xs text-red-500 bg-red-50 px-2.5 py-1.5 rounded-lg border border-red-100 font-medium">
-          <XCircle className="h-3.5 w-3.5" />
-          {missing} to learn
-        </div>
-      </div>
+      <span className="mb-4 flex flex-wrap gap-2">
+        <Badge variant="success" className="gap-1.5 rounded-lg px-2.5 py-1">
+          <CheckCircle2 className="size-3.5" aria-hidden="true" />
+          <span className="font-mono tabular-nums">{matched}</span> matched
+        </Badge>
+        <Badge variant="destructive" className="gap-1.5 rounded-lg px-2.5 py-1">
+          <XCircle className="size-3.5" aria-hidden="true" />
+          <span className="font-mono tabular-nums">{missing}</span> to learn
+        </Badge>
+      </span>
 
       {/* Top missing skills */}
       {topMissing.length > 0 && (
-        <div className="mb-4">
-          <p className="text-xs text-gray-400 font-medium mb-2 flex items-center gap-1">
-            <Zap className="h-3 w-3 text-orange-400" /> Priority gaps
-          </p>
-          <div className="flex flex-wrap gap-1.5">
-            {topMissing.map((s, i) => (
-              <span
-                key={i}
-                className="text-xs bg-red-50 text-red-600 border border-red-100 px-2 py-0.5 rounded-full font-medium"
-              >
-                {typeof s === "string" ? s : s.skill}
-              </span>
-            ))}
+        <span className="mb-4 block w-full">
+          <span className="mb-2 flex items-center gap-1 font-sans text-xs font-medium text-muted-foreground">
+            <Zap className="size-3 text-primary" aria-hidden="true" /> Priority gaps
+          </span>
+          <span className="flex flex-wrap items-center gap-1.5">
+            {topMissing.map((s, i) => {
+              const label = typeof s === "string" ? s : s?.skill;
+              if (!label) return null;
+              return (
+                <Badge key={i} variant="destructive" className="rounded-full">
+                  {label}
+                </Badge>
+              );
+            })}
             {missing > 3 && (
-              <span className="text-xs text-gray-400 px-2 py-0.5">+{missing - 3} more</span>
+              <span className="px-1.5 py-0.5 font-mono text-xs text-muted-foreground tabular-nums">
+                +{missing - 3} more
+              </span>
             )}
-          </div>
-        </div>
+          </span>
+        </span>
       )}
 
       {/* Overall assessment snippet */}
       {analysis.overall_assessment && (
-        <p className="text-xs text-gray-500 line-clamp-2 leading-relaxed border-t border-gray-100 pt-3">
+        <span className="line-clamp-2 w-full border-t border-border/70 pt-3 font-sans text-xs leading-relaxed text-muted-foreground">
           {analysis.overall_assessment}
-        </p>
+        </span>
       )}
 
       {/* View detail caret */}
-      <div className="absolute bottom-4 right-4 opacity-0 group-hover:opacity-100 transition-opacity">
-        <ChevronRight className="h-4 w-4 text-orange-400" />
-      </div>
-    </div>
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute right-4 bottom-4 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none"
+      >
+        <ChevronRight className="size-4 text-primary" />
+      </span>
+    </button>
   );
 }
 
@@ -425,10 +512,13 @@ export default function Dashboard() {
   const [showFilterMenu, setShowFilterMenu] = useState(false);
   const [skillGapAnalyses, setSkillGapAnalyses] = useState([]);
   const [loadingAnalyses, setLoadingAnalyses] = useState(true);
+  const [analysesError, setAnalysesError] = useState("");
   const [isDesktop, setIsDesktop] = useState(getIsDesktopViewport);
   const filterMenuRef = useRef(null);
   const skillGapSectionRef = useRef(null);
   const fetchSeqRef = useRef(0);
+  const analysesSeqRef = useRef(0);
+  const analysesLockRef = useRef(null);
   const isMountedRef = useRef(true);
   const hasLoadedOnceRef = useRef(false);
   const { user, profile } = useAuth();
@@ -439,6 +529,8 @@ export default function Dashboard() {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      analysesSeqRef.current += 1;
+      analysesLockRef.current = null;
     };
   }, []);
 
@@ -534,11 +626,41 @@ export default function Dashboard() {
       });
   }, [offset, filterMode, debouncedSearch, reloadNonce]);
 
-  useEffect(() => {
-    loadSkillGapAnalyses()
-      .then(data => setSkillGapAnalyses(data || []))
-      .finally(() => setLoadingAnalyses(false));
+  const fetchSkillGapAnalyses = useCallback(async ({ force = false } = {}) => {
+    if (!force && analysesLockRef.current !== null) {
+      return;
+    }
+    const seq = ++analysesSeqRef.current;
+    analysesLockRef.current = seq;
+    setLoadingAnalyses(true);
+    setAnalysesError("");
+    try {
+      const data = await loadSkillGapAnalyses({ throwOnError: true });
+      if (!isMountedRef.current || seq !== analysesSeqRef.current) return;
+      setSkillGapAnalyses(Array.isArray(data) ? data : []);
+    } catch (err) {
+      if (!isMountedRef.current || seq !== analysesSeqRef.current) return;
+      setSkillGapAnalyses([]);
+      setAnalysesError(
+        err?.message || "Failed to load skill gap history. Please try again."
+      );
+    } finally {
+      if (analysesLockRef.current === seq) {
+        analysesLockRef.current = null;
+      }
+      if (isMountedRef.current && seq === analysesSeqRef.current) {
+        setLoadingAnalyses(false);
+      }
+    }
   }, []);
+
+  useEffect(() => {
+    fetchSkillGapAnalyses({ force: true });
+    return () => {
+      analysesSeqRef.current += 1;
+      analysesLockRef.current = null;
+    };
+  }, [fetchSkillGapAnalyses]);
 
   const handleDelete = async (id) => {
     setActionError("");
@@ -871,74 +993,128 @@ export default function Dashboard() {
         </div>
 
         {/* ── SKILL GAP ANALYSES ── */}
-        <div id="skill-gap-history" ref={skillGapSectionRef} className="mt-10 scroll-mt-20">
-          <div className="flex items-center justify-between mb-5">
+        <section
+          id="skill-gap-history"
+          ref={skillGapSectionRef}
+          aria-labelledby="skill-gap-history-heading"
+          className="mt-10 scroll-mt-20"
+        >
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-semibold text-lg text-gray-900">Skill Gap Analyses</h2>
-              <p className="text-sm text-gray-400 mt-0.5">
-                {skillGapAnalyses.length > 0
-                  ? `${skillGapAnalyses.length} analysis${skillGapAnalyses.length !== 1 ? "es" : ""} saved`
-                  : "Run an analysis to see results here"}
+              <h2
+                id="skill-gap-history-heading"
+                className="font-heading text-lg font-semibold tracking-tight text-foreground"
+              >
+                Skill Gap Analyses
+              </h2>
+              <p className="mt-0.5 font-sans text-sm text-muted-foreground">
+                {loadingAnalyses
+                  ? "Loading saved analyses..."
+                  : analysesError
+                    ? "Unable to load saved analyses"
+                    : skillGapAnalyses.length > 0
+                      ? `${skillGapAnalyses.length} analysis${skillGapAnalyses.length !== 1 ? "es" : ""} saved`
+                      : "Run an analysis to see results here"}
               </p>
             </div>
-            <button
+            <Button
+              type="button"
+              size="sm"
               onClick={() => navigate("/skill-gap")}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-orange-500 hover:bg-orange-600 text-white text-sm font-semibold transition-colors"
             >
-              <Target className="h-4 w-4" />
+              <Target className="size-4" aria-hidden="true" />
               New Analysis
-            </button>
+            </Button>
           </div>
 
           {/* Loading skeleton */}
           {loadingAnalyses && (
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {[1, 2, 3].map(i => (
-                <div key={i} className="bg-white border border-gray-200 rounded-2xl p-5 animate-pulse">
-                  <div className="flex justify-between mb-4">
-                    <div className="space-y-2 flex-1">
-                      <div className="h-3 bg-gray-100 rounded-full w-3/4" />
-                      <div className="h-3 bg-gray-100 rounded-full w-1/2" />
+            <div
+              aria-busy="true"
+              aria-live="polite"
+              data-slot="skill-gap-history-loading"
+              className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+            >
+              <span className="sr-only">Loading skill gap analyses...</span>
+              {[1, 2, 3].map((i) => (
+                <Card key={i} className="py-0">
+                  <CardContent className="p-5">
+                    <div className="mb-4 flex justify-between gap-3">
+                      <div className="flex-1 space-y-2">
+                        <Skeleton className="h-3.5 w-3/4 rounded-full" />
+                        <Skeleton className="h-3 w-1/2 rounded-full" />
+                      </div>
+                      <Skeleton className="size-16 shrink-0 rounded-full" />
                     </div>
-                    <div className="w-16 h-16 bg-gray-100 rounded-full" />
-                  </div>
-                  <div className="flex gap-2 mb-3">
-                    <div className="h-7 bg-gray-100 rounded-lg w-24" />
-                    <div className="h-7 bg-gray-100 rounded-lg w-24" />
-                  </div>
-                  <div className="space-y-1.5">
-                    <div className="h-3 bg-gray-100 rounded-full w-full" />
-                    <div className="h-3 bg-gray-100 rounded-full w-5/6" />
-                  </div>
-                </div>
+                    <div className="mb-3 flex gap-2">
+                      <Skeleton className="h-6 w-24 rounded-lg" />
+                      <Skeleton className="h-6 w-24 rounded-lg" />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Skeleton className="h-3 w-full rounded-full" />
+                      <Skeleton className="h-3 w-5/6 rounded-full" />
+                    </div>
+                  </CardContent>
+                </Card>
               ))}
             </div>
           )}
 
+          {/* Error state */}
+          {!loadingAnalyses && analysesError && (
+            <Card
+              role="alert"
+              data-slot="skill-gap-history-error"
+              className="border-destructive/30 bg-destructive-soft/60 py-0"
+            >
+              <CardContent className="px-6 py-8 text-center">
+                <div className="mx-auto mb-3 flex size-11 items-center justify-center rounded-xl border border-destructive/25 bg-card text-destructive">
+                  <AlertCircle className="size-5" aria-hidden="true" />
+                </div>
+                <h3 className="font-heading text-base font-semibold text-foreground">
+                  Couldn&apos;t load skill gap history
+                </h3>
+                <p className="mt-1 font-sans text-sm text-destructive-soft-foreground">
+                  {analysesError}
+                </p>
+                <div className="mt-4">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="default"
+                    onClick={() => fetchSkillGapAnalyses()}
+                  >
+                    <RefreshCw className="size-4" aria-hidden="true" />
+                    Retry
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
           {/* Empty state */}
-          {!loadingAnalyses && skillGapAnalyses.length === 0 && (
-            <div className="flex flex-col items-center justify-center py-16 text-center rounded-2xl border-2 border-dashed border-gray-200 bg-white">
-              <div className="w-16 h-16 rounded-2xl bg-orange-50 flex items-center justify-center mb-4">
-                <Target className="h-8 w-8 text-orange-400" />
-              </div>
-              <h3 className="text-base font-semibold text-gray-900 mb-1">No analyses yet</h3>
-              <p className="text-sm text-gray-500 mb-5 max-w-xs">
-                Upload your resume and paste a job description to discover your skill gaps instantly.
-              </p>
-              <button
-                onClick={() => navigate("/skill-gap")}
-                className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-orange-500 hover:bg-orange-600 text-white text-sm font-semibold transition-colors"
-              >
-                <Sparkles className="h-4 w-4" />
-                Run Your First Analysis
-              </button>
-            </div>
+          {!loadingAnalyses && !analysesError && skillGapAnalyses.length === 0 && (
+            <EmptyState
+              icon={<Target className="size-6 text-primary" aria-hidden="true" />}
+              title="No analyses yet"
+              description="Upload your resume and paste a job description to discover your skill gaps instantly."
+              action={
+                <Button
+                  type="button"
+                  size="lg"
+                  onClick={() => navigate("/skill-gap")}
+                >
+                  <Sparkles className="size-4" aria-hidden="true" />
+                  Run Your First Analysis
+                </Button>
+              }
+            />
           )}
 
           {/* Analysis cards grid */}
-          {!loadingAnalyses && skillGapAnalyses.length > 0 && (
+          {!loadingAnalyses && !analysesError && skillGapAnalyses.length > 0 && (
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {skillGapAnalyses.map(analysis => (
+              {skillGapAnalyses.map((analysis) => (
                 <SkillGapCard
                   key={analysis.id}
                   analysis={analysis}
@@ -947,7 +1123,7 @@ export default function Dashboard() {
               ))}
             </div>
           )}
-        </div>
+        </section>
 
       </div>
     </div>

@@ -1,6 +1,6 @@
 import React, { useContext } from "react";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within, cleanup } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 // ── Hoisted Supabase mock ────────────────────────────────────────────────────
@@ -356,9 +356,10 @@ describe("SkillGapDetail.jsx — Express API load, delete, and not-found handlin
     });
     expect(mockSkillGapApi.loadSkillGapAnalysisById).toHaveBeenCalledWith("sg-7");
 
-    // Click Delete -> Confirm?
+    // Click Delete -> AlertDialog confirmation -> Delete Analysis
     fireEvent.click(screen.getByTitle("Delete analysis"));
-    fireEvent.click(screen.getByRole("button", { name: /confirm\?/i }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: /delete analysis/i }));
 
     await waitFor(() => {
       expect(screen.getByText("Dashboard After Delete")).toBeTruthy();
