@@ -113,6 +113,52 @@ function completeness(resume = {}) {
 //   );
 // }
 
+const DUPLICATE_AUTH_ERROR_CODES = new Set([
+  "AUTH_REQUIRED",
+  "AUTH_SESSION_ERROR",
+  "AUTH_EXPIRED",
+  "AUTH_INVALID_TOKEN",
+  "AUTH_MISSING_HEADER",
+  "AUTH_MALFORMED_HEADER",
+  "AUTH_MISSING_TOKEN",
+  "AUTH_VERIFICATION_FAILED",
+]);
+
+const DUPLICATE_ERROR_MESSAGES = {
+  NETWORK_ERROR: "Unable to reach the server. Please check your connection and try again.",
+  REQUEST_ABORTED: "Request was cancelled. Please try again.",
+  RESUME_NOT_FOUND: "This resume could not be found. Refresh the page and try again.",
+  PHOTO_NOT_FOUND:
+    "The resume's profile photo is no longer available. Open the resume to update it and try again.",
+  FORBIDDEN: "You do not have permission to duplicate this resume.",
+  RATE_LIMIT_EXCEEDED: "Too many requests. Please wait a moment and try again.",
+  PAYLOAD_TOO_LARGE: "This resume is too large to duplicate right now.",
+  VALIDATION_ERROR:
+    "This resume could not be duplicated due to invalid data. Open it to review and try again.",
+  INVALID_INPUT:
+    "This resume could not be duplicated due to invalid data. Open it to review and try again.",
+  INVALID_DATA:
+    "This resume could not be duplicated due to invalid data. Open it to review and try again.",
+  STORAGE_ERROR: "Profile photo storage is temporarily unavailable. Please try again.",
+};
+
+function getSafeDuplicateError(err, stage = "fetch") {
+  const code = typeof err?.code === "string" ? err.code : "";
+  const status = typeof err?.status === "number" ? err.status : 0;
+
+  if (status === 401 || DUPLICATE_AUTH_ERROR_CODES.has(code)) {
+    return "Your session has expired. Please sign in again.";
+  }
+
+  if (Object.prototype.hasOwnProperty.call(DUPLICATE_ERROR_MESSAGES, code)) {
+    return DUPLICATE_ERROR_MESSAGES[code];
+  }
+
+  return stage === "create"
+    ? "Please try again."
+    : "Resume fetch failed. Please try again.";
+}
+
 // ─── Resume Card ──────────────────────────────────────────────────────────────
 
 function ResumeCard({ resume, onEdit, onDelete, onDuplicate }) {
@@ -120,6 +166,8 @@ function ResumeCard({ resume, onEdit, onDelete, onDuplicate }) {
   const [duplicating, setDuplicating] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const confirmRef = React.useRef(null);
+  const duplicatingRef = React.useRef(false);
+  const cardMountedRef = React.useRef(true);
   // Build a preview-compatible data object from top-level columns + content blob
   const storedPhoto = typeof resume.profile_photo === "string" ? resume.profile_photo : "";
   const displayPhoto =
@@ -149,6 +197,28 @@ function ResumeCard({ resume, onEdit, onDelete, onDuplicate }) {
     document.addEventListener("mousedown", handler);
     return () => document.removeEventListener("mousedown", handler);
   }, [confirmDelete]);
+
+  React.useEffect(() => {
+    cardMountedRef.current = true;
+    return () => {
+      cardMountedRef.current = false;
+      duplicatingRef.current = false;
+    };
+  }, []);
+
+  const handleDuplicateClick = async () => {
+    if (duplicatingRef.current) return;
+    duplicatingRef.current = true;
+    setDuplicating(true);
+    try {
+      await onDuplicate(resume);
+    } finally {
+      duplicatingRef.current = false;
+      if (cardMountedRef.current) {
+        setDuplicating(false);
+      }
+    }
+  };
 
   const handleDeleteClick = async () => {
     setDeleting(true);
@@ -217,7 +287,7 @@ function ResumeCard({ resume, onEdit, onDelete, onDuplicate }) {
           <button
             className="flex items-center gap-2.5 text-md text-gray-700 hover:text-orange-500 transition-colors w-full text-left disabled:opacity-50"
             disabled={duplicating}
-            onClick={async () => { setDuplicating(true); await onDuplicate(resume); setDuplicating(false); }}
+            onClick={handleDuplicateClick}
           >
             <div className="w-7 h-7  flex items-center justify-center flex-shrink-0">
               <Copy className="h-4.5 w-4.5 text-orange-500" />
@@ -504,7 +574,6 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [fetchingPage, setFetchingPage] = useState(false);
   const [fetchError, setFetchError] = useState("");
-  const [actionError, setActionError] = useState("");
   const [reloadNonce, setReloadNonce] = useState(0);
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -519,6 +588,7 @@ export default function Dashboard() {
   const fetchSeqRef = useRef(0);
   const analysesSeqRef = useRef(0);
   const analysesLockRef = useRef(null);
+  const duplicatingIdsRef = useRef(new Set());
   const isMountedRef = useRef(true);
   const hasLoadedOnceRef = useRef(false);
   const { user, profile } = useAuth();
@@ -527,10 +597,12 @@ export default function Dashboard() {
 
   useEffect(() => {
     isMountedRef.current = true;
+    const duplicatingIds = duplicatingIdsRef.current;
     return () => {
       isMountedRef.current = false;
       analysesSeqRef.current += 1;
       analysesLockRef.current = null;
+      duplicatingIds.clear();
     };
   }, []);
 
@@ -663,9 +735,9 @@ export default function Dashboard() {
   }, [fetchSkillGapAnalyses]);
 
   const handleDelete = async (id) => {
-    setActionError("");
     try {
       await deleteResume(id);
+      if (!isMountedRef.current) return;
       if (isServerPaginated) {
         if (resumes.length <= 1 && offset > 0) {
           setOffset((prev) => Math.max(0, prev - DASHBOARD_PAGE_SIZE));
@@ -681,6 +753,7 @@ export default function Dashboard() {
         description: "Your resume has been removed.",
       });
     } catch {
+      if (!isMountedRef.current) return;
       toast({
         variant: "destructive",
         title: "Could not delete resume",
@@ -690,11 +763,17 @@ export default function Dashboard() {
   };
 
   const handleDuplicate = async (resume) => {
-    setActionError("");
+    const resumeId = resume?.id;
+    if (!resumeId || duplicatingIdsRef.current.has(resumeId)) {
+      return;
+    }
+    duplicatingIdsRef.current.add(resumeId);
+    let stage = "fetch";
     try {
       // Fetch the complete resume record by ID so duplication never relies on
       // potentially incomplete list-item photo or content fields.
-      const fullResume = await getResumeById(resume.id);
+      const fullResume = await getResumeById(resumeId);
+      if (!isMountedRef.current) return;
       if (!fullResume) {
         throw new Error("Could not load full resume for duplication.");
       }
@@ -704,6 +783,7 @@ export default function Dashboard() {
       const rawPhoto = typeof fullResume.profile_photo === "string" ? fullResume.profile_photo : null;
       const persistentPhoto = rawPhoto && !isSupabaseSignedUrl(rawPhoto) ? rawPhoto : null;
 
+      stage = "create";
       const data = await createResume({
         title:            `${fullResume.title || "Untitled"} (Copy)`,
         full_name:        fullResume.full_name ?? null,
@@ -717,6 +797,7 @@ export default function Dashboard() {
         profile_photo:    persistentPhoto,
         content:          cleanContent,
       });
+      if (!isMountedRef.current) return;
       if (data) {
         if (isServerPaginated) {
           if (offset !== 0) {
@@ -727,10 +808,22 @@ export default function Dashboard() {
         } else {
           setResumes(prev => [data, ...prev]);
         }
+        toast({
+          variant: "success",
+          title: "Resume duplicated",
+          description: "A copy of your resume has been created.",
+        });
       }
     } catch (err) {
       console.error("Failed to duplicate resume:", err);
-      setActionError(err?.message || "Could not duplicate resume. Please try again.");
+      if (!isMountedRef.current) return;
+      toast({
+        variant: "destructive",
+        title: "Could not duplicate resume",
+        description: getSafeDuplicateError(err, stage),
+      });
+    } finally {
+      duplicatingIdsRef.current.delete(resumeId);
     }
   };
 
@@ -902,22 +995,20 @@ export default function Dashboard() {
             </div>
           </div>
 
-          {/* Action / fetch error banner */}
-          {(fetchError || actionError) && (
+          {/* Fetch error banner */}
+          {fetchError && (
             <div
               role="alert"
               className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
             >
-              <span>{fetchError || actionError}</span>
-              {fetchError && (
-                <button
-                  type="button"
-                  onClick={() => setReloadNonce((n) => n + 1)}
-                  className="rounded-md bg-white px-3 py-1 text-xs font-semibold text-red-700 border border-red-200 hover:bg-red-100 transition-colors"
-                >
-                  Retry
-                </button>
-              )}
+              <span>{fetchError}</span>
+              <button
+                type="button"
+                onClick={() => setReloadNonce((n) => n + 1)}
+                className="rounded-md bg-white px-3 py-1 text-xs font-semibold text-red-700 border border-red-200 hover:bg-red-100 transition-colors"
+              >
+                Retry
+              </button>
             </div>
           )}
 

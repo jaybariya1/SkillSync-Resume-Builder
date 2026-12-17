@@ -415,4 +415,73 @@ describe("AccountMenu component", () => {
     // Loading state resets cleanly
     await waitFor(() => expect(screen.getByRole("menuitem", { name: /^sign out$/i })).toBeTruthy());
   });
+
+  it("does not dispatch a toast into a persistent ToastProvider if AccountMenu unmounts before signOut fails", async () => {
+    const rejectDeferred = createDeferred();
+    mockSignOut.mockReturnValueOnce(rejectDeferred.promise);
+
+    const { rerender } = render(
+      <ToastProvider>
+        <MemoryRouter initialEntries={["/workspace"]}>
+          <AccountMenu signOutRedirect="/auth" />
+        </MemoryRouter>
+      </ToastProvider>
+    );
+
+    openRadixMenu(screen.getByRole("button", { name: /account menu for ada lovelace/i }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /sign out/i }));
+    expect(mockSignOut).toHaveBeenCalledTimes(1);
+
+    // Unmount AccountMenu while keeping the global ToastProvider mounted
+    rerender(
+      <ToastProvider>
+        <MemoryRouter initialEntries={["/workspace"]}>
+          <div data-testid="unmounted-host">Host without AccountMenu</div>
+        </MemoryRouter>
+      </ToastProvider>
+    );
+    expect(screen.getByTestId("unmounted-host")).toBeTruthy();
+
+    await act(async () => {
+      rejectDeferred.reject(new Error("Late sign-out failure"));
+      await Promise.resolve();
+    });
+
+    // Global Notifications region is still mounted, yet no stale toast was dispatched
+    expect(screen.getByRole("region", { name: "Notifications" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+
+    // Also verify `{ error }` result path when unmounted before settlement
+    const errorResultDeferred = createDeferred();
+    mockSignOut.mockReturnValueOnce(errorResultDeferred.promise);
+
+    rerender(
+      <ToastProvider>
+        <MemoryRouter initialEntries={["/workspace"]}>
+          <AccountMenu signOutRedirect="/auth" />
+        </MemoryRouter>
+      </ToastProvider>
+    );
+
+    openRadixMenu(screen.getByRole("button", { name: /account menu for ada lovelace/i }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /sign out/i }));
+
+    rerender(
+      <ToastProvider>
+        <MemoryRouter initialEntries={["/workspace"]}>
+          <div data-testid="unmounted-host-2">Host without AccountMenu</div>
+        </MemoryRouter>
+      </ToastProvider>
+    );
+
+    await act(async () => {
+      errorResultDeferred.resolve({ error: { message: "Late session error" } });
+      await Promise.resolve();
+    });
+
+    expect(screen.getByRole("region", { name: "Notifications" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
 });

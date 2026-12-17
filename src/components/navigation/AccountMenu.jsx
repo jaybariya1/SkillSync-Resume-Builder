@@ -62,6 +62,7 @@ export default function AccountMenu({
       setOpen(false);
       navigate(signOutRedirect);
     } catch (err) {
+      if (!mountedRef.current) return;
       toast({
         variant: "destructive",
         title: "Could not sign out",

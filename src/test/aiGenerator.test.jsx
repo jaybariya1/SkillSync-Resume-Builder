@@ -22,8 +22,10 @@ import { ScrollContext } from "../context/ScrollContext";
 import AIAssistModal from "../components/resume/AIAssistModal";
 import EducationStep from "../components/resume/steps/EducationStep";
 import SummaryStep from "../components/resume/steps/SummaryStep";
+import SkillsStep from "../components/resume/steps/SkillsStep";
 import ExperienceStep from "../components/resume/steps/ExperienceStep";
 import ProjectStep from "../components/resume/steps/ProjectStep";
+import { ToastProvider } from "../components/ui/toast.jsx";
 
 beforeEach(() => {
   mockApiPost.mockReset();
@@ -422,17 +424,19 @@ describe("AIAssistModal consumer workflows (SummaryStep, ExperienceStep, Project
       });
     };
     return (
-      <ScrollContext.Provider value={noopScroll}>
-        <ResumeInfoContext.Provider
-          value={{
-            resumeData,
-            setResumeData: updateData,
-            setIsGenerating: vi.fn(),
-          }}
-        >
-          {children}
-        </ResumeInfoContext.Provider>
-      </ScrollContext.Provider>
+      <ToastProvider>
+        <ScrollContext.Provider value={noopScroll}>
+          <ResumeInfoContext.Provider
+            value={{
+              resumeData,
+              setResumeData: updateData,
+              setIsGenerating: vi.fn(),
+            }}
+          >
+            {children}
+          </ResumeInfoContext.Provider>
+        </ScrollContext.Provider>
+      </ToastProvider>
     );
   }
 
@@ -557,5 +561,181 @@ describe("AIAssistModal consumer workflows (SummaryStep, ExperienceStep, Project
     fireEvent.click(screen.getByRole("button", { name: /^apply$/i }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(latestData.project[0].description).toBe("<ul><li>Built real-time collaborative editor</li></ul>");
+  });
+});
+
+describe("SummaryStep & SkillsStep — AI suggestion toast feedback & unmount guards", () => {
+  function SuggestionHost({ showStep, initialData, onDataChange, children }) {
+    const [resumeData, setResumeData] = useState(initialData);
+    const updateData = (updater) => {
+      setResumeData((prev) => {
+        const next = typeof updater === "function" ? updater(prev) : updater;
+        onDataChange?.(next);
+        return next;
+      });
+    };
+
+    return (
+      <ToastProvider>
+        <ScrollContext.Provider
+          value={{
+            startAutoScroll: vi.fn(),
+            updatePointer: vi.fn(),
+            stopAutoScroll: vi.fn(),
+          }}
+        >
+          <ResumeInfoContext.Provider
+            value={{
+              resumeData,
+              setResumeData: updateData,
+              setIsGenerating: vi.fn(),
+            }}
+          >
+            {showStep ? children : <div data-testid="step-unmounted">Step unmounted</div>}
+          </ResumeInfoContext.Provider>
+        </ScrollContext.Provider>
+      </ToastProvider>
+    );
+  }
+
+  it("SummaryStep shows a destructive toast and resets loading when suggestJobTitles fails, preserves success behavior, and skips toast after unmount", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    let latestData = null;
+
+    // 1. Failure -> destructive toast + button re-enabled
+    mockApiPost.mockRejectedValueOnce(new Error("AI quota reached"));
+    const { rerender } = render(
+      <SuggestionHost
+        showStep
+        initialData={{
+          role: "",
+          skills: [{ id: "s1", name: "React" }],
+          experience: [{ title: "Engineer" }],
+          summary: "",
+        }}
+        onDataChange={(d) => {
+          latestData = d;
+        }}
+      >
+        <SummaryStep />
+      </SuggestionHost>
+    );
+
+    const suggestBtn = screen.getByRole("button", { name: /suggest titles/i });
+    fireEvent.click(suggestBtn);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.getAttribute("data-variant")).toBe("destructive");
+    expect(alert.textContent).toContain("Could not suggest job titles");
+    await waitFor(() => expect(suggestBtn.disabled).toBe(false));
+
+    // 2. Success -> renders suggestions and applies clicked title
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
+    mockApiPost.mockResolvedValueOnce(["Staff Frontend Engineer", "UI Architect"]);
+    fireEvent.click(suggestBtn);
+
+    const suggestionPill = await screen.findByRole("button", { name: "Staff Frontend Engineer" });
+    fireEvent.click(suggestionPill);
+    expect(latestData.role).toBe("Staff Frontend Engineer");
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // 3. Unmount while suggestJobTitles is pending -> no stale toast dispatched
+    let rejectPending;
+    mockApiPost.mockImplementationOnce(
+      () => new Promise((_, reject) => { rejectPending = reject; })
+    );
+    fireEvent.click(screen.getByRole("button", { name: /suggest titles/i }));
+    fireEvent.click(screen.getByRole("button", { name: /suggest titles/i }));
+    expect(mockApiPost).toHaveBeenCalledTimes(3);
+
+    rerender(
+      <SuggestionHost
+        showStep={false}
+        initialData={{ role: "Staff Frontend Engineer", skills: [], experience: [], summary: "" }}
+      >
+        <SummaryStep />
+      </SuggestionHost>
+    );
+    expect(screen.getByTestId("step-unmounted")).toBeTruthy();
+
+    await act(async () => {
+      rejectPending(new Error("Late title failure"));
+      await Promise.resolve();
+    });
+
+    expect(screen.getByRole("region", { name: "Notifications" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    errorSpy.mockRestore();
+  });
+
+  it("SkillsStep shows a destructive toast and resets loading when suggestSkills fails, preserves success behavior, and skips toast after unmount", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    let latestData = null;
+
+    // 1. Failure -> destructive toast + button re-enabled
+    mockApiPost.mockRejectedValueOnce(new Error("AI service error"));
+    const { rerender } = render(
+      <SuggestionHost
+        showStep
+        initialData={{
+          role: "Backend Engineer",
+          skills: [{ id: "s1", name: "Node.js", level: 2 }],
+          experience: [],
+        }}
+        onDataChange={(d) => {
+          latestData = d;
+        }}
+      >
+        <SkillsStep />
+      </SuggestionHost>
+    );
+
+    const suggestBtn = screen.getByRole("button", { name: /suggest skills/i });
+    fireEvent.click(suggestBtn);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.getAttribute("data-variant")).toBe("destructive");
+    expect(alert.textContent).toContain("Could not suggest skills");
+    await waitFor(() => expect(suggestBtn.disabled).toBe(false));
+
+    // 2. Success -> filters existing skill, renders new suggestions, and adds clicked skill
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
+    mockApiPost.mockResolvedValueOnce(["Node.js", "PostgreSQL", "Docker"]);
+    fireEvent.click(suggestBtn);
+
+    const pgChip = await screen.findByRole("button", { name: /PostgreSQL/i });
+    expect(screen.queryByRole("button", { name: /\+ Node\.js/i })).toBeNull();
+    fireEvent.click(pgChip);
+    expect(latestData.skills.some((s) => s.name === "PostgreSQL")).toBe(true);
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // 3. Unmount while suggestSkills is pending -> no stale toast dispatched
+    let rejectPending;
+    mockApiPost.mockImplementationOnce(
+      () => new Promise((_, reject) => { rejectPending = reject; })
+    );
+    const pendingSuggestBtn = screen.getByRole("button", { name: /suggest skills/i });
+    fireEvent.click(pendingSuggestBtn);
+    fireEvent.click(pendingSuggestBtn);
+    expect(mockApiPost).toHaveBeenCalledTimes(3);
+
+    rerender(
+      <SuggestionHost
+        showStep={false}
+        initialData={{ role: "Backend Engineer", skills: [{ id: "s1", name: "Node.js", level: 2 }], experience: [] }}
+      >
+        <SkillsStep />
+      </SuggestionHost>
+    );
+    expect(screen.getByTestId("step-unmounted")).toBeTruthy();
+
+    await act(async () => {
+      rejectPending(new Error("Late skills failure"));
+      await Promise.resolve();
+    });
+
+    expect(screen.getByRole("region", { name: "Notifications" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    errorSpy.mockRestore();
   });
 });

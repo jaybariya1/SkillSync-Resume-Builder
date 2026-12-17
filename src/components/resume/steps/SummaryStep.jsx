@@ -1,6 +1,7 @@
-import React, { useContext, useState } from "react";
+import React, { useContext, useEffect, useRef, useState } from "react";
 import { ResumeInfoContext } from "../../../context/ResumeInfoContext";
 import { Button } from "../../ui/button";
+import { useToast } from "../../ui/toast.jsx";
 import RichTextEditor from "../TextEditor";
 import AIAssistModal from "../AIAssistModal";
 import { Sparkles, RefreshCw, Lightbulb } from "lucide-react";
@@ -8,26 +9,49 @@ import { generateSummary, suggestJobTitles } from "../../../services/aiGenerator
 
 const SummaryStep = () => {
   const { resumeData, setResumeData, setIsGenerating } = useContext(ResumeInfoContext);
+  const { toast } = useToast();
   const [titleSuggestions, setTitleSuggestions] = useState([]);
   const [loadingTitles, setLoadingTitles] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
+  const mountedRef = useRef(true);
+  const suggestInFlightRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      suggestInFlightRef.current = false;
+    };
+  }, []);
 
   const handleInputChange = (name, value) => {
     setResumeData((prev) => ({ ...prev, [name]: value }));
   };
 
   const handleSuggestTitles = async () => {
+    if (suggestInFlightRef.current) return;
+    suggestInFlightRef.current = true;
     setLoadingTitles(true);
     try {
       const titles = await suggestJobTitles({
         skills: resumeData.skills,
         experience: resumeData.experience,
       });
+      if (!mountedRef.current) return;
       setTitleSuggestions(titles);
     } catch (err) {
       console.error(err);
+      if (!mountedRef.current) return;
+      toast({
+        variant: "destructive",
+        title: "Could not suggest job titles",
+        description: "Unable to generate title suggestions right now. Please try again.",
+      });
     } finally {
-      setLoadingTitles(false);
+      suggestInFlightRef.current = false;
+      if (mountedRef.current) {
+        setLoadingTitles(false);
+      }
     }
   };
 

@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useRef, useState } from "react";
+import React, { createContext, useCallback, useEffect, useRef, useState } from "react";
 import { buildPayload, rowToResumeData } from "../lib/resumePayload";
 import { isStoragePhotoRef } from "../lib/resumeSchema";
 import {
@@ -7,6 +7,14 @@ import {
   refreshProfilePhotoUrl,
   updateResume,
 } from "../services/resumeApi";
+
+function createResumeNotFoundError() {
+  const err = new Error("Resume not found");
+  err.name = "ResumeNotFoundError";
+  err.status = 404;
+  err.code = "RESUME_NOT_FOUND";
+  return err;
+}
 
 export const ResumeInfoContext = createContext();
 
@@ -55,6 +63,16 @@ export const ResumeInfoProvider = ({ children }) => {
   // Track Storage photo refs that have already attempted a signed-URL refresh in this cycle
   const refreshedPhotoRefsRef = useRef(new Set());
   const inFlightRefreshRef = useRef(new Map());
+  const loadSeqRef = useRef(0);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      loadSeqRef.current += 1;
+    };
+  }, []);
 
   const clearDraft = () => {
     refreshedPhotoRefsRef.current.clear();
@@ -131,12 +149,21 @@ export const ResumeInfoProvider = ({ children }) => {
   };
 
   // ── loadResumeById (via Express API) ─────────────────────────────────────
-  const loadResumeById = async (resumeId) => {
-    setLoading(true);
+  const loadResumeById = useCallback(async (resumeId, { throwOnError = false } = {}) => {
+    const seq = ++loadSeqRef.current;
+    if (isMountedRef.current) {
+      setLoading(true);
+    }
     try {
       const data = await getResumeById(resumeId);
+      if (!isMountedRef.current || seq !== loadSeqRef.current) {
+        return null;
+      }
       if (!data) {
         setLoading(false);
+        if (throwOnError) {
+          throw createResumeNotFoundError();
+        }
         return null;
       }
 
@@ -147,11 +174,16 @@ export const ResumeInfoProvider = ({ children }) => {
       setLoading(false);
       return normalized;
     } catch (error) {
-      console.error("Failed to load resume:", error);
-      setLoading(false);
+      if (isMountedRef.current && seq === loadSeqRef.current) {
+        console.error("Failed to load resume:", error);
+        setLoading(false);
+      }
+      if (throwOnError) {
+        throw error;
+      }
       return null;
     }
-  };
+  }, []);
 
   return (
     <ResumeInfoContext.Provider

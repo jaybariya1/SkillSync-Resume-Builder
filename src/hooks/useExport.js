@@ -7,9 +7,10 @@
  * TXT  → strips HTML tags and formats sections as readable plain text.
  */
 
-import { useContext, useCallback, useState } from "react";
+import { useContext, useCallback, useEffect, useRef, useState } from "react";
 import { ResumeInfoContext } from "../context/ResumeInfoContext";
 import { normalizeResumeData, getSectionTitle } from "../lib/resumeSchema";
+import { useToast } from "../components/ui/toast.jsx";
 
 // ─── tiny HTML → plain-text helper ───────────────────────────────────────────
 export function htmlToText(html = "") {
@@ -79,9 +80,12 @@ export function waitForPreviewImages(rootElement, timeoutMs = 3000) {
 }
 
 export function exportPDF(_resumeTitle, { fallbackTimeoutMs = 60000, imageLoadTimeoutMs = 3000 } = {}) {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const element = document.getElementById("resume-preview");
-    if (!element) { resolve(); return; }
+    if (!element) {
+      reject(new Error("Resume preview is not ready for PDF export."));
+      return;
+    }
 
     const styleId = "resume-print-style";
     let style = document.getElementById(styleId);
@@ -114,31 +118,37 @@ export function exportPDF(_resumeTitle, { fallbackTimeoutMs = 60000, imageLoadTi
     let cleanedUp = false;
     let fallbackTimer = null;
 
-    const cleanup = () => {
+    const onAfterPrint = () => cleanup();
+
+    const cleanup = (err) => {
       if (cleanedUp) return;
       cleanedUp = true;
       if (fallbackTimer !== null) {
         clearTimeout(fallbackTimer);
         fallbackTimer = null;
       }
-      window.removeEventListener("afterprint", cleanup);
+      window.removeEventListener("afterprint", onAfterPrint);
       if (parent && element.parentNode === container) {
         nextSibling && nextSibling.parentNode === parent
           ? parent.insertBefore(element, nextSibling)
           : parent.appendChild(element);
       }
       style.textContent = "";
-      resolve();
+      if (err) {
+        reject(err);
+      } else {
+        resolve();
+      }
     };
 
     const startPrint = () => {
       if (cleanedUp) return;
-      window.addEventListener("afterprint", cleanup, { once: true });
-      fallbackTimer = setTimeout(cleanup, fallbackTimeoutMs);
+      window.addEventListener("afterprint", onAfterPrint, { once: true });
+      fallbackTimer = setTimeout(() => cleanup(), fallbackTimeoutMs);
       try {
         window.print();
-      } catch {
-        cleanup();
+      } catch (err) {
+        cleanup(err instanceof Error ? err : new Error("Failed to open print dialog."));
       }
     };
 
@@ -581,10 +591,25 @@ async function exportDOCX(data, title) {
   URL.revokeObjectURL(url);
 }
 
+const EXPORT_FORMAT_LABELS = {
+  pdf: "PDF",
+  docx: "DOCX",
+  txt: "TXT",
+};
+
 // ─── Hook ─────────────────────────────────────────────────────────────────────
 export function useExport() {
   const { resumeData } = useContext(ResumeInfoContext);
+  const { toast } = useToast();
   const [exporting, setExporting] = useState(null); // "pdf" | "docx" | "txt" | null
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const title = resumeData?.title || "resume";
 
@@ -595,15 +620,39 @@ export function useExport() {
         await exportPDF(title);
       } else if (format === "docx") {
         await exportDOCX(resumeData, title);
+        if (mountedRef.current) {
+          toast({
+            variant: "success",
+            title: "DOCX downloaded",
+            description: "Your resume has been exported as a Word document.",
+          });
+        }
       } else if (format === "txt") {
         exportTXT(resumeData, title);
+        if (mountedRef.current) {
+          toast({
+            variant: "success",
+            title: "TXT downloaded",
+            description: "Your resume has been exported as plain text.",
+          });
+        }
       }
     } catch (err) {
       console.error("Export error:", err);
+      if (mountedRef.current) {
+        const label = EXPORT_FORMAT_LABELS[format] || "Resume";
+        toast({
+          variant: "destructive",
+          title: `${label} export failed`,
+          description: "Unable to export your resume right now. Please try again.",
+        });
+      }
     } finally {
-      setExporting(null);
+      if (mountedRef.current) {
+        setExporting(null);
+      }
     }
-  }, [resumeData, title]);
+  }, [resumeData, title, toast]);
 
   return { handleExport, exporting };
 }

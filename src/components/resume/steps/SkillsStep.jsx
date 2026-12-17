@@ -1,8 +1,9 @@
-import React, { useState, useContext, useEffect } from "react";
+import React, { useState, useContext, useEffect, useRef } from "react";
 import { ResumeInfoContext } from "../../../context/ResumeInfoContext";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
 import { Card, CardContent } from "../../ui/card";
+import { useToast } from "../../ui/toast.jsx";
 import { Trash, Plus, Sparkles, RefreshCw, GripVertical, ChevronUp } from "lucide-react";
 import { suggestSkills } from "../../../services/aiGenerator";
 import { useDragSort } from "../../../hooks/useDragSort";
@@ -48,6 +49,7 @@ const SkillLevelBar = ({ skillId, currentLevel, onChange }) => {
 
 const SkillsStep = () => {
   const { resumeData, setResumeData } = useContext(ResumeInfoContext);
+  const { toast } = useToast();
   const hideLevel = resumeData.hideSkillLevel ?? false;
   const setHideLevel = (val) =>
     setResumeData((prev) => ({ ...prev, hideSkillLevel: typeof val === "function" ? val(prev.hideSkillLevel ?? false) : val }));
@@ -55,6 +57,16 @@ const SkillsStep = () => {
   const [suggestedSkills,    setSuggestedSkills]    = useState([]);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
   const [collapsed,          setCollapsed]          = useState({});
+  const mountedRef = useRef(true);
+  const suggestInFlightRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      suggestInFlightRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!resumeData.skills || resumeData.skills.length === 0) {
@@ -89,15 +101,27 @@ const SkillsStep = () => {
     setCollapsed(prev => ({ ...prev, [id]: !prev[id] }));
 
   const handleSuggestSkills = async () => {
+    if (suggestInFlightRef.current) return;
+    suggestInFlightRef.current = true;
     setLoadingSuggestions(true);
     try {
       const suggestions = await suggestSkills({ role: resumeData.role, skills: resumeData.skills, experience: resumeData.experience });
+      if (!mountedRef.current) return;
       const existing = new Set((resumeData.skills || []).map((s) => s.name.toLowerCase()));
       setSuggestedSkills(suggestions.filter((s) => !existing.has(s.toLowerCase())));
     } catch (err) {
       console.error(err);
+      if (!mountedRef.current) return;
+      toast({
+        variant: "destructive",
+        title: "Could not suggest skills",
+        description: "Unable to generate skill suggestions right now. Please try again.",
+      });
     } finally {
-      setLoadingSuggestions(false);
+      suggestInFlightRef.current = false;
+      if (mountedRef.current) {
+        setLoadingSuggestions(false);
+      }
     }
   };
 

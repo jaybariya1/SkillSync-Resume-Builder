@@ -50,6 +50,10 @@ import { useAutoScroll } from "../../hooks/useAutoScroll";
 import { useExport } from "../../hooks/useExport";
 import { ScrollContext } from "../../context/ScrollContext";
 import { resolveStepOrder } from "../../lib/resumeSchema";
+import { useToast } from "../ui/toast.jsx";
+
+const AUTOSAVE_ERROR_TOAST_ID = "resume-autosave-error";
+const RESUME_LOAD_ERROR_TOAST_ID = "resume-load-error";
 
 // ─── Step definitions (id matches index for sectionTitles map) ───────────────
 const STEP_DEFS = [
@@ -299,6 +303,7 @@ export default function ResumeEditor({ mode }) {
 
   const { resumeData, setResumeData, saveResume, loadResumeById } =
     useContext(ResumeInfoContext);
+  const { toast, dismiss } = useToast();
 
   // ── view / UI state ──────────────────────────────────────────────────────
   const [activeView, setActiveView] = useState("edit");
@@ -323,9 +328,12 @@ export default function ResumeEditor({ mode }) {
   const justCreatedIdRef = useRef(null);
   const pendingSaveDataRef = useRef(null);
   const latestResumeDataRef = useRef(resumeData);
+  const loadResumeByIdRef = useRef(loadResumeById);
+  const loadReqSeqRef = useRef(0);
   const isUnmountedRef = useRef(false);
 
   latestResumeDataRef.current = resumeData;
+  loadResumeByIdRef.current = loadResumeById;
 
   // ── step order & collapse state ──────────────────────────────────────────
   // middleOrder: array of step ids for the draggable middle sections
@@ -362,16 +370,50 @@ export default function ResumeEditor({ mode }) {
     if (id) {
       activeResumeIdRef.current = id;
     }
-    if (mode === "edit" && id) {
-      // Skip re-fetching right after our own first create navigation (/resume/new -> /resume/:id)
-      if (justCreatedIdRef.current && String(justCreatedIdRef.current) === String(id)) {
-        justCreatedIdRef.current = null;
-        return;
-      }
-      isInitialMount.current = true;
-      loadResumeById(id);
+    if (mode !== "edit" || !id) {
+      return undefined;
     }
-  }, [mode, id]);
+    // Skip re-fetching right after our own first create navigation (/resume/new -> /resume/:id)
+    if (justCreatedIdRef.current && String(justCreatedIdRef.current) === String(id)) {
+      justCreatedIdRef.current = null;
+      return undefined;
+    }
+
+    let cancelled = false;
+    const reqSeq = ++loadReqSeqRef.current;
+    isInitialMount.current = true;
+
+    (async () => {
+      try {
+        await loadResumeByIdRef.current(id, { throwOnError: true });
+        if (cancelled || isUnmountedRef.current || reqSeq !== loadReqSeqRef.current) {
+          return;
+        }
+        dismiss(RESUME_LOAD_ERROR_TOAST_ID);
+      } catch (err) {
+        if (cancelled || isUnmountedRef.current || reqSeq !== loadReqSeqRef.current) {
+          return;
+        }
+        const isNotFound =
+          err?.status === 404 ||
+          err?.code === "RESUME_NOT_FOUND" ||
+          err?.code === "NOT_FOUND";
+        toast({
+          id: RESUME_LOAD_ERROR_TOAST_ID,
+          variant: "destructive",
+          title: isNotFound ? "Resume not found" : "Could not load resume",
+          description: isNotFound
+            ? "This resume may have been deleted or you don't have access."
+            : "Unable to load this resume right now. Please refresh or try again.",
+        });
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      loadReqSeqRef.current += 1;
+    };
+  }, [mode, id, toast, dismiss]);
 
   // ── sync template/accent → resumeData ────────────────────────────────────
   useEffect(() => {
@@ -541,7 +583,10 @@ export default function ResumeEditor({ mode }) {
       : currentData;
 
     if (isEqual(toComparableResume(dataWithId), toComparableResume(lastSavedVersion.current))) {
-      if (!isUnmountedRef.current) setSaveStatus("Saved");
+      if (!isUnmountedRef.current) {
+        setSaveStatus("Saved");
+        dismiss(AUTOSAVE_ERROR_TOAST_ID);
+      }
       return;
     }
 
@@ -569,6 +614,7 @@ export default function ResumeEditor({ mode }) {
           );
         }
         setSaveStatus("Saved");
+        dismiss(AUTOSAVE_ERROR_TOAST_ID);
 
         // Update URL once after the first successful creation (/resume/new -> /resume/:id)
         if (!existingId && resolvedId != null && !id) {
@@ -578,7 +624,15 @@ export default function ResumeEditor({ mode }) {
       }
     } catch (err) {
       console.error("Autosave error:", err);
-      if (!isUnmountedRef.current) setSaveStatus("Error");
+      if (!isUnmountedRef.current) {
+        setSaveStatus("Error");
+        toast({
+          id: AUTOSAVE_ERROR_TOAST_ID,
+          variant: "destructive",
+          title: "Could not save changes",
+          description: "Your latest edits did not sync. Check your connection and try again.",
+        });
+      }
     } finally {
       isSaving.current = false;
       const queued = pendingSaveDataRef.current;
@@ -587,7 +641,7 @@ export default function ResumeEditor({ mode }) {
         saveToDatabase(queued);
       }
     }
-  }, [id, mode, navigate, saveResume, setResumeData]);
+  }, [id, mode, navigate, saveResume, setResumeData, toast, dismiss]);
 
   const debouncedSave = useCallback(
     debounce((data) => {
@@ -600,6 +654,11 @@ export default function ResumeEditor({ mode }) {
     isUnmountedRef.current = false;
     return () => {
       isUnmountedRef.current = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
       debouncedSave.cancel();
     };
   }, [debouncedSave]);
@@ -710,7 +769,15 @@ export default function ResumeEditor({ mode }) {
                   />
                 </button>
               )}
-              <span className="text-[10px] font-medium text-stone-400 flex-shrink-0 hidden sm:block">
+              <span
+                role="status"
+                aria-live={saveStatus === "Typing..." ? "off" : "polite"}
+                aria-atomic="true"
+                data-save-status={saveStatus}
+                className={`text-[10px] font-medium flex-shrink-0 whitespace-nowrap ${
+                  saveStatus === "Error" ? "text-destructive" : "text-stone-400"
+                }`}
+              >
                 {saveStatus === "Saving..."
                   ? "Saving…"
                   : saveStatus === "Saved"

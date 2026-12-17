@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor, within, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within, cleanup, act } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 
 const mockResumeApi = vi.hoisted(() => ({
@@ -49,6 +49,7 @@ import App from "../App.jsx";
 import Dashboard from "../pages/Dashboard.jsx";
 import SkillGapDetail from "../pages/SkillGapDetail.jsx";
 import { useToast } from "../components/ui/toast.jsx";
+import { ApiError } from "../services/apiClient";
 
 const SAMPLE_RESUME = {
   id: "00000000-0000-4000-8000-000000000001",
@@ -199,6 +200,568 @@ describe("Dashboard toast notifications (replacing window.alert)", () => {
     expect(successToast.textContent).toContain("Resume deleted");
     expect(alertSpy).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByText("Principal Engineer Resume")).toBeNull());
+  });
+
+  it("does not dispatch success or error toasts if Dashboard unmounts before resume deletion settles", async () => {
+    mockResumeApi.listResumes.mockResolvedValue({
+      items: [SAMPLE_RESUME],
+      pagination: { limit: 12, offset: 0, total: 1, hasMore: false },
+    });
+
+    // 1. Unmount Dashboard (by navigating within App so global ToastProvider stays mounted) before delete resolves
+    let resolveDelete;
+    mockResumeApi.deleteResume.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveDelete = resolve; })
+    );
+
+    const { unmount: unmountFirst } = render(
+      <MemoryRouter initialEntries={["/dashboard"]}>
+        <Routes>
+          <Route element={<App />}>
+            <Route path="/dashboard" element={<Dashboard />} />
+            <Route path="/skill-gap" element={<div data-testid="skill-gap-other">Skill Gap Route</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => expect(screen.getByText("Principal Engineer Resume")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: /delete resume/i }));
+    fireEvent.click(screen.getByRole("button", { name: /confirm delete\?/i }));
+    expect(mockResumeApi.deleteResume).toHaveBeenCalledWith(SAMPLE_RESUME.id);
+
+    // Navigate away -> Dashboard unmounts while App's global ToastProvider remains mounted
+    const nav = screen.getByRole("navigation", { name: "Primary navigation" });
+    fireEvent.click(within(nav).getByRole("link", { name: /skill gap/i }));
+    await waitFor(() => expect(screen.getByTestId("skill-gap-other")).toBeTruthy());
+
+    await act(async () => {
+      resolveDelete({ id: SAMPLE_RESUME.id, deleted: true });
+      await Promise.resolve();
+    });
+
+    expect(screen.getByRole("region", { name: "Notifications" })).toBeTruthy();
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    unmountFirst();
+
+    // 2. Unmount Dashboard before delete rejects -> no destructive toast dispatched
+    let rejectDelete;
+    mockResumeApi.deleteResume.mockImplementationOnce(
+      () => new Promise((_, reject) => { rejectDelete = reject; })
+    );
+
+    render(
+      <MemoryRouter initialEntries={["/dashboard"]}>
+        <Routes>
+          <Route element={<App />}>
+            <Route path="/dashboard" element={<Dashboard />} />
+            <Route path="/skill-gap" element={<div data-testid="skill-gap-other-2">Skill Gap Route</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => expect(screen.getByText("Principal Engineer Resume")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: /delete resume/i }));
+    fireEvent.click(screen.getByRole("button", { name: /confirm delete\?/i }));
+
+    const nav2 = screen.getByRole("navigation", { name: "Primary navigation" });
+    fireEvent.click(within(nav2).getByRole("link", { name: /skill gap/i }));
+    await waitFor(() => expect(screen.getByTestId("skill-gap-other-2")).toBeTruthy());
+
+    await act(async () => {
+      rejectDelete(new Error("Late delete failure"));
+      await Promise.resolve();
+    });
+
+    expect(screen.getByRole("region", { name: "Notifications" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("shows a destructive toast on duplication failure (with safe fallback) and a success toast on duplication success", async () => {
+    const copiedResume = {
+      ...SAMPLE_RESUME,
+      id: "00000000-0000-4000-8000-000000000099",
+      title: "Principal Engineer Resume (Copy)",
+    };
+
+    mockResumeApi.listResumes
+      .mockResolvedValueOnce({
+        items: [SAMPLE_RESUME],
+        pagination: { limit: 12, offset: 0, total: 1, hasMore: false },
+      })
+      .mockResolvedValueOnce({
+        items: [copiedResume, SAMPLE_RESUME],
+        pagination: { limit: 12, offset: 0, total: 2, hasMore: false },
+      });
+
+    mockResumeApi.getResumeById
+      .mockRejectedValueOnce(new Error("Resume fetch failed"))
+      .mockRejectedValueOnce(new Error("Internal SQL error\n at query (pg.js:42)"))
+      .mockResolvedValueOnce(SAMPLE_RESUME);
+    mockResumeApi.createResume.mockResolvedValueOnce(copiedResume);
+
+    render(
+      <MemoryRouter initialEntries={["/dashboard"]}>
+        <Routes>
+          <Route element={<App />}>
+            <Route path="/dashboard" element={<Dashboard />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => expect(screen.getByText("Principal Engineer Resume")).toBeTruthy());
+
+    // 1. Safe user-facing failure message is shown in a single destructive toast (no inline Retry banner)
+    fireEvent.click(screen.getByRole("button", { name: /copy resume/i }));
+    const errorToast = await screen.findByRole("alert");
+    expect(errorToast.getAttribute("data-variant")).toBe("destructive");
+    expect(errorToast.textContent).toContain("Could not duplicate resume");
+    expect(errorToast.textContent).toContain("Resume fetch failed");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(alertSpy).not.toHaveBeenCalled();
+
+    // Dismiss first toast before testing unsafe multiline/stack fallback
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // 2. Stack-like multiline error falls back to generic safe description
+    fireEvent.click(screen.getByRole("button", { name: /copy resume/i }));
+    const fallbackToast = await screen.findByRole("alert");
+    expect(fallbackToast.getAttribute("data-variant")).toBe("destructive");
+    expect(fallbackToast.textContent).toContain("Could not duplicate resume");
+    expect(fallbackToast.textContent).toContain("Please try again.");
+    expect(fallbackToast.textContent).not.toContain("pg.js");
+
+    // 3. Successful duplication shows exactly one success toast and refreshes from server
+    fireEvent.click(screen.getByRole("button", { name: /copy resume/i }));
+    const successToast = await screen.findByRole("status");
+    expect(successToast.getAttribute("data-variant")).toBe("success");
+    expect(successToast.textContent).toContain("Resume duplicated");
+    expect(successToast.textContent).toContain("A copy of your resume has been created.");
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    await waitFor(() => expect(screen.getByText("Principal Engineer Resume (Copy)")).toBeTruthy());
+  });
+
+  it("does not call createResume or dispatch toasts if Dashboard unmounts while getResumeById is in flight", async () => {
+    mockResumeApi.listResumes.mockResolvedValue({
+      items: [SAMPLE_RESUME],
+      pagination: { limit: 12, offset: 0, total: 1, hasMore: false },
+    });
+
+    // 1. Unmount before getResumeById resolves -> must not proceed to createResume or toast
+    let resolveGet;
+    mockResumeApi.getResumeById.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveGet = resolve; })
+    );
+
+    const { unmount: unmountFirst } = render(
+      <MemoryRouter initialEntries={["/dashboard"]}>
+        <Routes>
+          <Route element={<App />}>
+            <Route path="/dashboard" element={<Dashboard />} />
+            <Route path="/skill-gap" element={<div data-testid="skill-gap-dup-1">Skill Gap Route</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => expect(screen.getByText("Principal Engineer Resume")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: /copy resume/i }));
+    expect(mockResumeApi.getResumeById).toHaveBeenCalledWith(SAMPLE_RESUME.id);
+
+    const nav1 = screen.getByRole("navigation", { name: "Primary navigation" });
+    fireEvent.click(within(nav1).getByRole("link", { name: /skill gap/i }));
+    await waitFor(() => expect(screen.getByTestId("skill-gap-dup-1")).toBeTruthy());
+
+    await act(async () => {
+      resolveGet(SAMPLE_RESUME);
+      await Promise.resolve();
+    });
+
+    expect(mockResumeApi.createResume).not.toHaveBeenCalled();
+    expect(screen.getByRole("region", { name: "Notifications" })).toBeTruthy();
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    unmountFirst();
+
+    // 2. Unmount before getResumeById rejects -> must not dispatch destructive toast
+    let rejectGet;
+    mockResumeApi.getResumeById.mockImplementationOnce(
+      () => new Promise((_, reject) => { rejectGet = reject; })
+    );
+
+    render(
+      <MemoryRouter initialEntries={["/dashboard"]}>
+        <Routes>
+          <Route element={<App />}>
+            <Route path="/dashboard" element={<Dashboard />} />
+            <Route path="/skill-gap" element={<div data-testid="skill-gap-dup-2">Skill Gap Route</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => expect(screen.getByText("Principal Engineer Resume")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: /copy resume/i }));
+
+    const nav2 = screen.getByRole("navigation", { name: "Primary navigation" });
+    fireEvent.click(within(nav2).getByRole("link", { name: /skill gap/i }));
+    await waitFor(() => expect(screen.getByTestId("skill-gap-dup-2")).toBeTruthy());
+
+    await act(async () => {
+      rejectGet(new Error("Late getResumeById failure"));
+      await Promise.resolve();
+    });
+
+    expect(screen.getByRole("region", { name: "Notifications" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("does not update state or dispatch toasts if Dashboard unmounts while createResume is in flight", async () => {
+    const copiedResume = {
+      ...SAMPLE_RESUME,
+      id: "00000000-0000-4000-8000-000000000099",
+      title: "Principal Engineer Resume (Copy)",
+    };
+
+    mockResumeApi.listResumes.mockResolvedValue({
+      items: [SAMPLE_RESUME],
+      pagination: { limit: 12, offset: 0, total: 1, hasMore: false },
+    });
+
+    // 1. Unmount before createResume resolves -> no refresh, no success toast
+    let resolveCreate;
+    mockResumeApi.getResumeById.mockResolvedValueOnce(SAMPLE_RESUME);
+    mockResumeApi.createResume.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveCreate = resolve; })
+    );
+
+    const { unmount: unmountFirst } = render(
+      <MemoryRouter initialEntries={["/dashboard"]}>
+        <Routes>
+          <Route element={<App />}>
+            <Route path="/dashboard" element={<Dashboard />} />
+            <Route path="/skill-gap" element={<div data-testid="skill-gap-create-1">Skill Gap Route</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => expect(screen.getByText("Principal Engineer Resume")).toBeTruthy());
+    const listCallsBeforeCreate = mockResumeApi.listResumes.mock.calls.length;
+
+    fireEvent.click(screen.getByRole("button", { name: /copy resume/i }));
+    await waitFor(() => expect(mockResumeApi.createResume).toHaveBeenCalledTimes(1));
+
+    const nav1 = screen.getByRole("navigation", { name: "Primary navigation" });
+    fireEvent.click(within(nav1).getByRole("link", { name: /skill gap/i }));
+    await waitFor(() => expect(screen.getByTestId("skill-gap-create-1")).toBeTruthy());
+
+    await act(async () => {
+      resolveCreate(copiedResume);
+      await Promise.resolve();
+    });
+
+    expect(mockResumeApi.listResumes).toHaveBeenCalledTimes(listCallsBeforeCreate);
+    expect(screen.getByRole("region", { name: "Notifications" })).toBeTruthy();
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    unmountFirst();
+
+    // 2. Unmount before createResume rejects -> no destructive toast
+    let rejectCreate;
+    mockResumeApi.getResumeById.mockResolvedValueOnce(SAMPLE_RESUME);
+    mockResumeApi.createResume.mockImplementationOnce(
+      () => new Promise((_, reject) => { rejectCreate = reject; })
+    );
+
+    render(
+      <MemoryRouter initialEntries={["/dashboard"]}>
+        <Routes>
+          <Route element={<App />}>
+            <Route path="/dashboard" element={<Dashboard />} />
+            <Route path="/skill-gap" element={<div data-testid="skill-gap-create-2">Skill Gap Route</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => expect(screen.getByText("Principal Engineer Resume")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: /copy resume/i }));
+    await waitFor(() => expect(mockResumeApi.createResume).toHaveBeenCalledTimes(2));
+
+    const nav2 = screen.getByRole("navigation", { name: "Primary navigation" });
+    fireEvent.click(within(nav2).getByRole("link", { name: /skill gap/i }));
+    await waitFor(() => expect(screen.getByTestId("skill-gap-create-2")).toBeTruthy());
+
+    await act(async () => {
+      rejectCreate(new Error("Late createResume failure"));
+      await Promise.resolve();
+    });
+
+    expect(screen.getByRole("region", { name: "Notifications" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("blocks arbitrary internal, CORS, DB, runtime, and unknown-code error messages and applies stage-specific fallbacks", async () => {
+    mockResumeApi.listResumes.mockResolvedValue({
+      items: [SAMPLE_RESUME],
+      pagination: { limit: 12, offset: 0, total: 1, hasMore: false },
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/dashboard"]}>
+        <Routes>
+          <Route element={<App />}>
+            <Route path="/dashboard" element={<Dashboard />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => expect(screen.getByText("Principal Engineer Resume")).toBeTruthy());
+
+    // Fetch-stage unmapped errors must use the static fetch fallback and never leak raw text
+    const fetchStageCases = [
+      {
+        error: new Error("connect ECONNREFUSED 127.0.0.1:5432"),
+        forbidden: ["ECONNREFUSED", "127.0.0.1", "5432"],
+      },
+      {
+        error: new ApiError("Origin not allowed by CORS: https://app.example.com", {
+          status: 403,
+          code: "CORS_FORBIDDEN",
+        }),
+        forbidden: ["CORS", "app.example.com"],
+      },
+      {
+        error: new ApiError('relation "public.resumes" does not exist', {
+          status: 500,
+          code: "UNMAPPED_PG_CODE",
+        }),
+        forbidden: ["relation", "public.resumes"],
+      },
+      {
+        error: new Error("Internal SQL error\n at query (pg.js:42)"),
+        forbidden: ["Internal SQL", "pg.js"],
+      },
+      {
+        error: new Error("Some unexpected plain fetch failure"),
+        forbidden: ["Some unexpected plain fetch failure"],
+      },
+    ];
+
+    for (const { error, forbidden } of fetchStageCases) {
+      mockResumeApi.getResumeById.mockRejectedValueOnce(error);
+      fireEvent.click(screen.getByRole("button", { name: /copy resume/i }));
+
+      const toastEl = await screen.findByRole("alert");
+      expect(toastEl.getAttribute("data-variant")).toBe("destructive");
+      expect(toastEl.textContent).toContain("Could not duplicate resume");
+      expect(toastEl.textContent).toContain("Resume fetch failed. Please try again.");
+      for (const secret of forbidden) {
+        expect(toastEl.textContent).not.toContain(secret);
+      }
+
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
+      expect(screen.queryByRole("alert")).toBeNull();
+    }
+
+    // Create-stage unmapped errors must use the static create fallback ("Please try again.")
+    // and never expose raw error text or the fetch-stage message.
+    const createStageCases = [
+      {
+        error: new Error("duplicate key value violates unique constraint"),
+        forbidden: ["duplicate key", "unique constraint", "Resume fetch failed"],
+      },
+      {
+        error: new ApiError("pgbouncer pool exhausted on db-primary-01", {
+          status: 502,
+          code: "DB_ERROR",
+        }),
+        forbidden: ["pgbouncer", "db-primary-01", "Resume fetch failed"],
+      },
+      {
+        error: new TypeError("Cannot read properties of null (reading 'id')"),
+        forbidden: ["Cannot read properties", "Resume fetch failed"],
+      },
+      {
+        error: new ApiError("Upstream proxy timeout 10.0.0.5", {
+          status: 504,
+          code: "UNKNOWN_PROXY_CODE",
+        }),
+        forbidden: ["Upstream proxy", "10.0.0.5", "Resume fetch failed"],
+      },
+    ];
+
+    for (const { error, forbidden } of createStageCases) {
+      mockResumeApi.getResumeById.mockResolvedValueOnce(SAMPLE_RESUME);
+      mockResumeApi.createResume.mockRejectedValueOnce(error);
+      fireEvent.click(screen.getByRole("button", { name: /copy resume/i }));
+
+      const toastEl = await screen.findByRole("alert");
+      expect(toastEl.getAttribute("data-variant")).toBe("destructive");
+      expect(toastEl.textContent).toContain("Could not duplicate resume");
+      expect(toastEl.textContent).toContain("Please try again.");
+      for (const secret of forbidden) {
+        expect(toastEl.textContent).not.toContain(secret);
+      }
+
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
+      expect(screen.queryByRole("alert")).toBeNull();
+    }
+  });
+
+  it("maps trusted API error codes and HTTP 401 responses to static user-facing copy without echoing raw error text", async () => {
+    mockResumeApi.listResumes.mockResolvedValue({
+      items: [SAMPLE_RESUME],
+      pagination: { limit: 12, offset: 0, total: 1, hasMore: false },
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/dashboard"]}>
+        <Routes>
+          <Route element={<App />}>
+            <Route path="/dashboard" element={<Dashboard />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => expect(screen.getByText("Principal Engineer Resume")).toBeTruthy());
+
+    const mappedCases = [
+      {
+        stage: "fetch",
+        error: new ApiError("Malformed Authorization header. Expected: Bearer <token>", {
+          status: 401,
+          code: "AUTH_MALFORMED_HEADER",
+        }),
+        expected: "Your session has expired. Please sign in again.",
+        forbidden: ["Authorization", "Bearer"],
+      },
+      {
+        stage: "fetch",
+        error: new ApiError("JWT secret mismatch on verifier", {
+          status: 401,
+          code: "UNMAPPED_401_CODE",
+        }),
+        expected: "Your session has expired. Please sign in again.",
+        forbidden: ["JWT secret", "verifier"],
+      },
+      {
+        stage: "fetch",
+        error: new ApiError("getaddrinfo EAI_AGAIN internal-api.local", {
+          status: 0,
+          code: "NETWORK_ERROR",
+        }),
+        expected: "Unable to reach the server. Please check your connection and try again.",
+        forbidden: ["EAI_AGAIN", "internal-api.local"],
+      },
+      {
+        stage: "fetch",
+        error: new ApiError("AbortSignal reason: internal timeout", {
+          status: 0,
+          code: "REQUEST_ABORTED",
+        }),
+        expected: "Request was cancelled. Please try again.",
+        forbidden: ["AbortSignal"],
+      },
+      {
+        stage: "fetch",
+        error: new ApiError("Row missing in public.resumes", {
+          status: 404,
+          code: "RESUME_NOT_FOUND",
+        }),
+        expected: "This resume could not be found. Refresh the page and try again.",
+        forbidden: ["public.resumes"],
+      },
+      {
+        stage: "create",
+        error: new ApiError("NoSuchKey bucket=resume-photos/u-1/x.png", {
+          status: 400,
+          code: "PHOTO_NOT_FOUND",
+        }),
+        expected:
+          "The resume's profile photo is no longer available. Open the resume to update it and try again.",
+        forbidden: ["NoSuchKey", "resume-photos/u-1"],
+      },
+      {
+        stage: "create",
+        error: new ApiError("RLS policy violation for uid=u-1", {
+          status: 403,
+          code: "FORBIDDEN",
+        }),
+        expected: "You do not have permission to duplicate this resume.",
+        forbidden: ["RLS policy", "uid=u-1"],
+      },
+      {
+        stage: "fetch",
+        error: new ApiError("Redis limiter exceeded key=user:u-1", {
+          status: 429,
+          code: "RATE_LIMIT_EXCEEDED",
+        }),
+        expected: "Too many requests. Please wait a moment and try again.",
+        forbidden: ["Redis", "user:u-1"],
+      },
+      {
+        stage: "create",
+        error: new ApiError("entity.too.large: 4194305 bytes", {
+          status: 413,
+          code: "PAYLOAD_TOO_LARGE",
+        }),
+        expected: "This resume is too large to duplicate right now.",
+        forbidden: ["entity.too.large", "4194305"],
+      },
+      {
+        stage: "create",
+        error: new ApiError("ZodError at content.skills.0.level", {
+          status: 400,
+          code: "VALIDATION_ERROR",
+        }),
+        expected:
+          "This resume could not be duplicated due to invalid data. Open it to review and try again.",
+        forbidden: ["ZodError", "content.skills"],
+      },
+      {
+        stage: "create",
+        error: new ApiError("Supabase Storage upstream 503", {
+          status: 502,
+          code: "STORAGE_ERROR",
+        }),
+        expected: "Profile photo storage is temporarily unavailable. Please try again.",
+        forbidden: ["Supabase", "upstream 503"],
+      },
+    ];
+
+    for (const { stage, error, expected, forbidden } of mappedCases) {
+      if (stage === "fetch") {
+        mockResumeApi.getResumeById.mockRejectedValueOnce(error);
+      } else {
+        mockResumeApi.getResumeById.mockResolvedValueOnce(SAMPLE_RESUME);
+        mockResumeApi.createResume.mockRejectedValueOnce(error);
+      }
+
+      fireEvent.click(screen.getByRole("button", { name: /copy resume/i }));
+
+      const toastEl = await screen.findByRole("alert");
+      expect(toastEl.getAttribute("data-variant")).toBe("destructive");
+      expect(toastEl.textContent).toContain("Could not duplicate resume");
+      expect(toastEl.textContent).toContain(expected);
+      for (const secret of forbidden) {
+        expect(toastEl.textContent).not.toContain(secret);
+      }
+
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
+      expect(screen.queryByRole("alert")).toBeNull();
+    }
   });
 });
 

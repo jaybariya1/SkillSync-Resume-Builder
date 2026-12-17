@@ -14,6 +14,7 @@ import ExperienceStep from "../components/resume/steps/ExperienceStep";
 import ProjectStep from "../components/resume/steps/ProjectStep";
 import { ResumeInfoContext } from "../context/ResumeInfoContext";
 import { ScrollContext } from "../context/ScrollContext";
+import { ToastProvider } from "../components/ui/toast.jsx";
 
 const noopScroll = {
   startAutoScroll: vi.fn(),
@@ -44,19 +45,21 @@ function EditorGenerationHarness({ initialData, children, onDataChange }) {
   };
 
   return (
-    <ScrollContext.Provider value={noopScroll}>
-      <ResumeInfoContext.Provider
-        value={{
-          resumeData,
-          setResumeData: updateData,
-          isGenerating,
-          setIsGenerating,
-        }}
-      >
-        <GeneratingOverlay />
-        {children}
-      </ResumeInfoContext.Provider>
-    </ScrollContext.Provider>
+    <ToastProvider>
+      <ScrollContext.Provider value={noopScroll}>
+        <ResumeInfoContext.Provider
+          value={{
+            resumeData,
+            setResumeData: updateData,
+            isGenerating,
+            setIsGenerating,
+          }}
+        >
+          <GeneratingOverlay />
+          {children}
+        </ResumeInfoContext.Provider>
+      </ScrollContext.Provider>
+    </ToastProvider>
   );
 }
 

@@ -1,7 +1,7 @@
-import React from "react";
+import React, { useContext } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { render, screen, fireEvent, waitFor, cleanup, act } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 
 const mockApi = vi.hoisted(() => ({
   apiGet: vi.fn(),
@@ -54,7 +54,7 @@ import {
 import App from "../App.jsx";
 import Dashboard from "../pages/Dashboard.jsx";
 import { ToastProvider } from "../components/ui/toast.jsx";
-import { ResumeInfoProvider } from "../context/ResumeInfoContext.jsx";
+import { ResumeInfoContext, ResumeInfoProvider } from "../context/ResumeInfoContext.jsx";
 import ResumeEditor from "../components/resume/ResumeEditor.jsx";
 
 beforeEach(() => {
@@ -367,6 +367,335 @@ describe("ResumeEditor + ResumeInfoContext — failed autosave surfaces Error an
     // Confirm unused resume_draft is never written to localStorage during editing/autosave
     expect(localStorage.getItem("resume_draft")).toBeNull();
   }, 15000);
+});
+
+describe("ResumeInfoContext + ResumeEditor — edit-mode loading reliability, races & StrictMode", () => {
+  function createDeferred() {
+    let resolve;
+    let reject;
+    const promise = new Promise((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+
+  function makeResumeRow(id, title) {
+    return {
+      id,
+      title,
+      full_name: "Ada Lovelace",
+      role: "Engineer",
+      email: "ada@example.com",
+      template_id: "modern",
+      accent_color: "#c2410c",
+      step_order: [1, 2, 3, 4, 5],
+      section_titles: {},
+      hide_skill_level: false,
+      profile_photo: null,
+      profile_photo_url: null,
+      content: { summary: `Summary for ${title}` },
+    };
+  }
+
+  function ContextProbe({ onUpdate }) {
+    const ctx = useContext(ResumeInfoContext);
+    onUpdate(ctx);
+    return (
+      <div>
+        <span data-testid="ctx-loading">{String(ctx.loading)}</span>
+        <span data-testid="ctx-title">{ctx.resumeData?.title || ""}</span>
+      </div>
+    );
+  }
+
+  function RouteSwitcher({ targets }) {
+    const navigate = useNavigate();
+    return (
+      <div>
+        {targets.map(({ label, to }) => (
+          <button key={to} type="button" onClick={() => navigate(to)}>
+            {label}
+          </button>
+        ))}
+      </div>
+    );
+  }
+
+  it("preserves legacy null-on-failure behavior while propagating original errors and synthesized 404s when throwOnError is true", async () => {
+    let latestCtx = null;
+    render(
+      <ResumeInfoProvider>
+        <ContextProbe onUpdate={(c) => { latestCtx = c; }} />
+      </ResumeInfoProvider>
+    );
+
+    const networkErr = Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:5432"), {
+      status: 502,
+      code: "DB_ERROR",
+    });
+
+    // 1. Legacy caller without options returns null on rejection
+    mockApi.apiGet.mockRejectedValueOnce(networkErr);
+    let legacyFailResult;
+    await act(async () => {
+      legacyFailResult = await latestCtx.loadResumeById("res-fail");
+    });
+    expect(legacyFailResult).toBeNull();
+    expect(screen.getByTestId("ctx-loading").textContent).toBe("false");
+
+    // 2. Legacy caller without options returns null on null API response
+    mockApi.apiGet.mockResolvedValueOnce(null);
+    let legacyNullResult;
+    await act(async () => {
+      legacyNullResult = await latestCtx.loadResumeById("res-empty");
+    });
+    expect(legacyNullResult).toBeNull();
+
+    // 3. Strict caller receives the exact original error
+    mockApi.apiGet.mockRejectedValueOnce(networkErr);
+    let caughtOriginal;
+    await act(async () => {
+      try {
+        await latestCtx.loadResumeById("res-fail", { throwOnError: true });
+      } catch (err) {
+        caughtOriginal = err;
+      }
+    });
+    expect(caughtOriginal).toBe(networkErr);
+    expect(screen.getByTestId("ctx-loading").textContent).toBe("false");
+
+    // 4. Strict caller receives an identifiable 404 not-found error when API resolves null/undefined
+    for (const emptyPayload of [null, undefined]) {
+      mockApi.apiGet.mockResolvedValueOnce(emptyPayload);
+      let caughtNotFound;
+      await act(async () => {
+        try {
+          await latestCtx.loadResumeById("res-missing", { throwOnError: true });
+        } catch (err) {
+          caughtNotFound = err;
+        }
+      });
+      expect(caughtNotFound).toBeInstanceOf(Error);
+      expect(caughtNotFound.status).toBe(404);
+      expect(caughtNotFound.code).toBe("RESUME_NOT_FOUND");
+    }
+  });
+
+  it("displays static 404 and generic failure toasts without raw details and clears load errors when a later load succeeds", async () => {
+    const notFoundErr = Object.assign(new Error("Row missing in public.resumes"), {
+      status: 404,
+      code: "RESUME_NOT_FOUND",
+    });
+    const serverErr = Object.assign(new Error("connect ECONNREFUSED 10.0.0.2:5432"), {
+      status: 500,
+      code: "INTERNAL_SERVER_ERROR",
+    });
+
+    mockApi.apiGet.mockImplementation((path) => {
+      if (path === "/api/resumes/res-404") return Promise.reject(notFoundErr);
+      if (path === "/api/resumes/res-500") return Promise.reject(serverErr);
+      if (path === "/api/resumes/res-good") return Promise.resolve(makeResumeRow("res-good", "Loaded Good Resume"));
+      return Promise.reject(new Error(`Unexpected GET ${path}`));
+    });
+
+    render(
+      <ToastProvider>
+        <ResumeInfoProvider>
+          <MemoryRouter initialEntries={["/resume/res-404"]}>
+            <RouteSwitcher
+              targets={[
+                { label: "Go 500", to: "/resume/res-500" },
+                { label: "Go Good", to: "/resume/res-good" },
+              ]}
+            />
+            <Routes>
+              <Route path="/resume/:id" element={<ResumeEditor mode="edit" />} />
+            </Routes>
+          </MemoryRouter>
+        </ResumeInfoProvider>
+      </ToastProvider>
+    );
+
+    // 1. 404 displays exact static "Resume not found" toast without raw DB message
+    const notFoundToast = await screen.findByRole("alert");
+    expect(notFoundToast.getAttribute("data-variant")).toBe("destructive");
+    expect(notFoundToast.textContent).toContain("Resume not found");
+    expect(notFoundToast.textContent).toContain(
+      "This resume may have been deleted or you don't have access."
+    );
+    expect(notFoundToast.textContent).not.toContain("public.resumes");
+
+    // 2. Navigating to a 500 route refreshes the same toast ID with static generic copy
+    fireEvent.click(screen.getByRole("button", { name: "Go 500" }));
+    await waitFor(() => {
+      const alerts = screen.getAllByRole("alert");
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0].textContent).toContain("Could not load resume");
+      expect(alerts[0].textContent).toContain(
+        "Unable to load this resume right now. Please refresh or try again."
+      );
+      expect(alerts[0].textContent).not.toContain("ECONNREFUSED");
+    });
+
+    // 3. Navigating to a valid resume clears the load-error toast and loads the resume
+    fireEvent.click(screen.getByRole("button", { name: "Go Good" }));
+    await waitFor(() => expect(screen.getByText("Loaded Good Resume")).toBeTruthy());
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
+
+  it("prevents stale earlier route responses from overwriting newer resume data or clearing newer loading state", async () => {
+    const reqA = createDeferred();
+    const reqB = createDeferred();
+    const reqC = createDeferred();
+    const reqD = createDeferred();
+
+    mockApi.apiGet.mockImplementation((path) => {
+      if (path === "/api/resumes/res-a") return reqA.promise;
+      if (path === "/api/resumes/res-b") return reqB.promise;
+      if (path === "/api/resumes/res-c") return reqC.promise;
+      if (path === "/api/resumes/res-d") return reqD.promise;
+      return Promise.reject(new Error(`Unexpected GET ${path}`));
+    });
+
+    render(
+      <ToastProvider>
+        <ResumeInfoProvider>
+          <MemoryRouter initialEntries={["/resume/res-a"]}>
+            <ContextProbe onUpdate={() => {}} />
+            <RouteSwitcher
+              targets={[
+                { label: "Go B", to: "/resume/res-b" },
+                { label: "Go C", to: "/resume/res-c" },
+                { label: "Go D", to: "/resume/res-d" },
+              ]}
+            />
+            <Routes>
+              <Route path="/resume/:id" element={<ResumeEditor mode="edit" />} />
+            </Routes>
+          </MemoryRouter>
+        </ResumeInfoProvider>
+      </ToastProvider>
+    );
+
+    // Wait for request A to start, then switch immediately to B
+    await waitFor(() => expect(mockApi.apiGet).toHaveBeenCalledWith("/api/resumes/res-a"));
+    expect(screen.getByTestId("ctx-loading").textContent).toBe("true");
+
+    fireEvent.click(screen.getByRole("button", { name: "Go B" }));
+    await waitFor(() => expect(mockApi.apiGet).toHaveBeenCalledWith("/api/resumes/res-b"));
+    expect(screen.getByTestId("ctx-loading").textContent).toBe("true");
+
+    // Stale A resolves while B is still pending -> MUST NOT overwrite title or clear B's loading=true
+    await act(async () => {
+      reqA.resolve(makeResumeRow("res-a", "Stale Resume A"));
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("ctx-loading").textContent).toBe("true");
+    expect(screen.getByTestId("ctx-title").textContent).not.toBe("Stale Resume A");
+
+    // Now B resolves -> updates to Fresh Resume B and clears loading
+    await act(async () => {
+      reqB.resolve(makeResumeRow("res-b", "Fresh Resume B"));
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(screen.getByTestId("ctx-title").textContent).toBe("Fresh Resume B"));
+    expect(screen.getByTestId("ctx-loading").textContent).toBe("false");
+
+    // Second race: start C, switch to D, resolve D first, then reject/resolve slow C -> D stays intact, no stale toast
+    fireEvent.click(screen.getByRole("button", { name: "Go C" }));
+    await waitFor(() => expect(mockApi.apiGet).toHaveBeenCalledWith("/api/resumes/res-c"));
+    fireEvent.click(screen.getByRole("button", { name: "Go D" }));
+    await waitFor(() => expect(mockApi.apiGet).toHaveBeenCalledWith("/api/resumes/res-d"));
+
+    await act(async () => {
+      reqD.resolve(makeResumeRow("res-d", "Newest Resume D"));
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(screen.getByTestId("ctx-title").textContent).toBe("Newest Resume D"));
+
+    await act(async () => {
+      reqC.reject(Object.assign(new Error("Stale 500"), { status: 500 }));
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("ctx-title").textContent).toBe("Newest Resume D");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("prevents stale notifications and state updates when ResumeEditor unmounts during an edit-mode load", async () => {
+    const pendingLoad = createDeferred();
+    mockApi.apiGet.mockReturnValueOnce(pendingLoad.promise);
+
+    render(
+      <ToastProvider>
+        <ResumeInfoProvider>
+          <MemoryRouter initialEntries={["/resume/res-unmount"]}>
+            <RouteSwitcher targets={[{ label: "Leave Editor", to: "/other" }]} />
+            <Routes>
+              <Route path="/resume/:id" element={<ResumeEditor mode="edit" />} />
+              <Route path="/other" element={<div data-testid="other-page">Other Page</div>} />
+            </Routes>
+          </MemoryRouter>
+        </ResumeInfoProvider>
+      </ToastProvider>
+    );
+
+    await waitFor(() => expect(mockApi.apiGet).toHaveBeenCalledWith("/api/resumes/res-unmount"));
+
+    // Navigate away -> ResumeEditor unmounts while global ToastProvider remains mounted
+    fireEvent.click(screen.getByRole("button", { name: "Leave Editor" }));
+    await waitFor(() => expect(screen.getByTestId("other-page")).toBeTruthy());
+
+    await act(async () => {
+      pendingLoad.reject(Object.assign(new Error("Late load failure"), { status: 500 }));
+      await Promise.resolve();
+    });
+
+    expect(screen.getByRole("region", { name: "Notifications" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("handles React.StrictMode double-invocation cleanly without stale overwrite or false error toast", async () => {
+    const firstStrictReq = createDeferred();
+    const secondStrictReq = createDeferred();
+    mockApi.apiGet
+      .mockReturnValueOnce(firstStrictReq.promise)
+      .mockReturnValueOnce(secondStrictReq.promise);
+
+    render(
+      <React.StrictMode>
+        <ToastProvider>
+          <ResumeInfoProvider>
+            <MemoryRouter initialEntries={["/resume/res-strict"]}>
+              <ContextProbe onUpdate={() => {}} />
+              <Routes>
+                <Route path="/resume/:id" element={<ResumeEditor mode="edit" />} />
+              </Routes>
+            </MemoryRouter>
+          </ResumeInfoProvider>
+        </ToastProvider>
+      </React.StrictMode>
+    );
+
+    await waitFor(() => expect(mockApi.apiGet).toHaveBeenCalledTimes(2));
+
+    // Even if the discarded first StrictMode request rejects, active loading remains clean with no error toast
+    await act(async () => {
+      firstStrictReq.reject(Object.assign(new Error("Discarded StrictMode failure"), { status: 500 }));
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("ctx-loading").textContent).toBe("true");
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // Active second request resolves cleanly
+    await act(async () => {
+      secondStrictReq.resolve(makeResumeRow("res-strict", "StrictMode Resume"));
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(screen.getByTestId("ctx-title").textContent).toBe("StrictMode Resume"));
+    expect(screen.getByTestId("ctx-loading").textContent).toBe("false");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
 });
 
 describe("App — one-time legacy resume_draft cleanup", () => {

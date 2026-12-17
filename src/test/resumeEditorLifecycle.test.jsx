@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, fireEvent, act, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, act, cleanup } from "@testing-library/react";
 
 const mockNavigate = vi.fn();
 let mockParams = {};
@@ -244,6 +244,233 @@ describe("ResumeEditor lifecycle and autosave", () => {
     window.dispatchEvent(dirtyEvt);
     expect(dirtyEvt.defaultPrevented).toBe(true);
     expect(saveResume).not.toHaveBeenCalled();
+  });
+
+  it("shows one deduplicated destructive toast on repeated autosave failures, dismisses on recovery without success toast, and notifies again on a later failure", async () => {
+    const saveResume = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("connect ECONNREFUSED 127.0.0.1:5432"))
+      .mockRejectedValueOnce(new Error("pgbouncer pool timeout"))
+      .mockResolvedValueOnce("res-500")
+      .mockRejectedValueOnce(new Error("502 upstream reset"));
+
+    const { getByPlaceholderText } = render(
+      <EditorHarness
+        mode="create"
+        initialData={makeEmptyResume()}
+        saveResume={saveResume}
+        loadResumeById={vi.fn()}
+      />
+    );
+
+    const firstNameInput = getByPlaceholderText("John");
+
+    // 1. Edit #1 respects 1500ms debounce -> failure shows one destructive toast without raw error text
+    fireEvent.change(firstNameInput, { target: { name: "firstName", value: "Attempt 1" } });
+    await act(async () => {
+      vi.advanceTimersByTime(1400);
+    });
+    expect(saveResume).not.toHaveBeenCalled();
+
+    await act(async () => {
+      vi.advanceTimersByTime(150);
+      await Promise.resolve();
+    });
+    expect(saveResume).toHaveBeenCalledTimes(1);
+
+    const alertsAfterFirstFail = screen.getAllByRole("alert");
+    expect(alertsAfterFirstFail).toHaveLength(1);
+    expect(alertsAfterFirstFail[0].getAttribute("data-variant")).toBe("destructive");
+    expect(alertsAfterFirstFail[0].textContent).toContain("Could not save changes");
+    expect(alertsAfterFirstFail[0].textContent).toContain(
+      "Your latest edits did not sync. Check your connection and try again."
+    );
+    expect(alertsAfterFirstFail[0].textContent).not.toContain("ECONNREFUSED");
+    expect(alertsAfterFirstFail[0].textContent).not.toMatch(/error|saved/i);
+
+    // 2. Repeated failure refreshes/deduplicates the same explicit toast ID
+    fireEvent.change(firstNameInput, { target: { name: "firstName", value: "Attempt 2" } });
+    await act(async () => {
+      vi.advanceTimersByTime(1550);
+      await Promise.resolve();
+    });
+    expect(saveResume).toHaveBeenCalledTimes(2);
+    const alertsAfterSecondFail = screen.getAllByRole("alert");
+    expect(alertsAfterSecondFail).toHaveLength(1);
+    expect(alertsAfterSecondFail[0].textContent).toContain("Could not save changes");
+    expect(alertsAfterSecondFail[0].textContent).not.toContain("pgbouncer");
+
+    // 3. Recovery dismisses the failure toast and does NOT emit an autosave-success toast
+    fireEvent.change(firstNameInput, { target: { name: "firstName", value: "Recovered" } });
+    await act(async () => {
+      vi.advanceTimersByTime(1550);
+      await Promise.resolve();
+    });
+    expect(saveResume).toHaveBeenCalledTimes(3);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.querySelectorAll('[data-slot="toast"]')).toHaveLength(0);
+
+    // 4. A later independent failure can display the destructive toast again
+    fireEvent.change(firstNameInput, { target: { name: "firstName", value: "Later Failure" } });
+    await act(async () => {
+      vi.advanceTimersByTime(1550);
+      await Promise.resolve();
+    });
+    expect(saveResume).toHaveBeenCalledTimes(4);
+    const alertsAfterLaterFail = screen.getAllByRole("alert");
+    expect(alertsAfterLaterFail).toHaveLength(1);
+    expect(alertsAfterLaterFail[0].textContent).toContain("Could not save changes");
+    expect(alertsAfterLaterFail[0].textContent).not.toContain("502 upstream");
+  });
+
+  it("keeps the autosave status indicator visible on mobile and uses non-verbose accessible live-region semantics", async () => {
+    let rejectFirstSave;
+    const firstSavePromise = new Promise((_, reject) => {
+      rejectFirstSave = reject;
+    });
+    const saveResume = vi
+      .fn()
+      .mockReturnValueOnce(firstSavePromise)
+      .mockResolvedValueOnce("res-mobile");
+
+    const { getByPlaceholderText, container } = render(
+      <EditorHarness
+        mode="create"
+        initialData={makeEmptyResume()}
+        saveResume={saveResume}
+        loadResumeById={vi.fn()}
+      />
+    );
+
+    const statusEl = container.querySelector("[data-save-status]");
+    expect(statusEl).toBeTruthy();
+    expect(statusEl.getAttribute("role")).toBe("status");
+    expect(statusEl.getAttribute("aria-atomic")).toBe("true");
+    // Must remain visible below 640px (no hidden / sm:block)
+    expect(statusEl.className).not.toMatch(/\bhidden\b/);
+    expect(statusEl.className).not.toContain("sm:block");
+    expect(statusEl.getAttribute("data-save-status")).toBe("Saved");
+    expect(statusEl.getAttribute("aria-live")).toBe("polite");
+
+    // Typing transitions aria-live to "off" so keystrokes are not announced verbosely
+    const firstNameInput = getByPlaceholderText("John");
+    fireEvent.change(firstNameInput, { target: { name: "firstName", value: "A" } });
+    expect(statusEl.getAttribute("data-save-status")).toBe("Typing...");
+    expect(statusEl.getAttribute("aria-live")).toBe("off");
+
+    // Debounce fires -> Saving... announces politely
+    await act(async () => {
+      vi.advanceTimersByTime(1550);
+    });
+    expect(statusEl.getAttribute("data-save-status")).toBe("Saving...");
+    expect(statusEl.getAttribute("aria-live")).toBe("polite");
+
+    // Failure -> Error announces politely
+    await act(async () => {
+      rejectFirstSave(new Error("offline"));
+      await Promise.resolve();
+    });
+    expect(statusEl.getAttribute("data-save-status")).toBe("Error");
+    expect(statusEl.getAttribute("aria-live")).toBe("polite");
+
+    // Recovery -> Saved announces politely
+    fireEvent.change(firstNameInput, { target: { name: "firstName", value: "Ada" } });
+    await act(async () => {
+      vi.advanceTimersByTime(1550);
+      await Promise.resolve();
+    });
+    expect(statusEl.getAttribute("data-save-status")).toBe("Saved");
+    expect(statusEl.getAttribute("aria-live")).toBe("polite");
+  });
+
+  it("does not dispatch stale autosave failure or recovery toasts into a persistent ToastProvider after unmount", async () => {
+    let rejectPending;
+    const pendingFailure = new Promise((_, reject) => {
+      rejectPending = reject;
+    });
+    const saveResume = vi.fn().mockReturnValueOnce(pendingFailure);
+
+    function ToggleableEditor({ show }) {
+      const [resumeData, setResumeData] = useState(makeEmptyResume());
+      const [inputFields, setInputFields] = useState({
+        linkedin: false,
+        github: false,
+        portfolio: false,
+        website: false,
+      });
+      const [isGenerating, setIsGenerating] = useState(false);
+
+      if (!show) return <div data-testid="editor-unmounted">Unmounted</div>;
+
+      return (
+        <ResumeInfoContext.Provider
+          value={{
+            resumeData,
+            setResumeData,
+            inputFields,
+            setInputFields,
+            isGenerating,
+            setIsGenerating,
+            saveResume,
+            loadResumeById: vi.fn(),
+            loading: false,
+            clearDraft: vi.fn(),
+          }}
+        >
+          <ResumeEditor mode="create" />
+        </ResumeInfoContext.Provider>
+      );
+    }
+
+    const { rerender, getByPlaceholderText } = render(
+      <ToastProvider>
+        <ToggleableEditor show />
+      </ToastProvider>
+    );
+
+    fireEvent.change(getByPlaceholderText("John"), { target: { name: "firstName", value: "Pending" } });
+    await act(async () => {
+      vi.advanceTimersByTime(1550);
+    });
+    expect(saveResume).toHaveBeenCalledTimes(1);
+
+    // Unmount ResumeEditor while ToastProvider stays mounted
+    rerender(
+      <ToastProvider>
+        <ToggleableEditor show={false} />
+      </ToastProvider>
+    );
+    expect(screen.getByTestId("editor-unmounted")).toBeTruthy();
+
+    await act(async () => {
+      rejectPending(new Error("Late autosave failure after unmount"));
+      await Promise.resolve();
+    });
+
+    expect(screen.getByRole("region", { name: "Notifications" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.querySelectorAll('[data-slot="toast"]')).toHaveLength(0);
+  });
+
+  it("does not emit a false failure toast when a legacy mocked loadResumeById resolves undefined", async () => {
+    mockParams = { id: "res-legacy-mock" };
+    const loadResumeById = vi.fn(); // returns undefined without throwing
+
+    render(
+      <EditorHarness
+        mode="edit"
+        initialData={makeEmptyResume({ id: "res-legacy-mock" })}
+        saveResume={vi.fn()}
+        loadResumeById={loadResumeById}
+      />
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(loadResumeById).toHaveBeenCalledWith("res-legacy-mock", { throwOnError: true });
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
 

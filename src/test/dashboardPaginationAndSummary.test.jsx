@@ -626,6 +626,129 @@ describe("Dashboard — safe resume duplication via GET /api/resumes/:id", () =>
     expect(screen.getByText(/You have 12 resumes/i)).toBeTruthy();
     expect(screen.queryByText(/No resumes yet/i)).toBeNull();
   });
+
+  it("prevents same-tick double-clicks from issuing duplicate copy requests for the same resume", async () => {
+    const row = makeResumeRow(1, { title: "Double Click Target" });
+    const copiedRow = makeResumeRow(99, { title: "Double Click Target (Copy)" });
+    const getDeferred = createDeferred();
+    const createDeferredReq = createDeferred();
+
+    mockResumeApi.listResumes
+      .mockResolvedValueOnce({
+        items: [row],
+        pagination: { limit: 12, offset: 0, total: 1, hasMore: false },
+      })
+      .mockResolvedValueOnce({
+        items: [copiedRow, row],
+        pagination: { limit: 12, offset: 0, total: 2, hasMore: false },
+      });
+    mockResumeApi.getResumeById.mockReturnValueOnce(getDeferred.promise);
+    mockResumeApi.createResume.mockReturnValueOnce(createDeferredReq.promise);
+
+    render(
+      <ToastProvider>
+        <MemoryRouter initialEntries={["/dashboard"]}>
+          <Routes>
+            <Route path="/dashboard" element={<Dashboard />} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
+    );
+
+    await waitFor(() => expect(screen.getByText("Double Click Target")).toBeTruthy());
+
+    const copyBtn = screen.getByRole("button", { name: /copy resume/i });
+    // Trigger two clicks synchronously in the same tick before React flushes disabled state
+    fireEvent.click(copyBtn);
+    fireEvent.click(copyBtn);
+
+    expect(mockResumeApi.getResumeById).toHaveBeenCalledTimes(1);
+    expect(mockResumeApi.getResumeById).toHaveBeenCalledWith(row.id);
+
+    await act(async () => {
+      getDeferred.resolve(row);
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(mockResumeApi.createResume).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      createDeferredReq.resolve(copiedRow);
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(screen.getByText("Double Click Target (Copy)")).toBeTruthy());
+    const successToasts = screen.getAllByRole("status");
+    expect(successToasts).toHaveLength(1);
+    expect(successToasts[0].getAttribute("data-variant")).toBe("success");
+    expect(successToasts[0].textContent).toContain("Resume duplicated");
+    expect(successToasts[0].textContent).toContain("A copy of your resume has been created.");
+  });
+
+  it("allows duplicating two different resume cards independently without cross-card lock interference", async () => {
+    const row1 = makeResumeRow(1, { title: "Alpha Resume" });
+    const row2 = makeResumeRow(2, { title: "Beta Resume" });
+    const copy1 = makeResumeRow(101, { title: "Alpha Resume (Copy)" });
+    const copy2 = makeResumeRow(102, { title: "Beta Resume (Copy)" });
+
+    const getDeferred1 = createDeferred();
+    const getDeferred2 = createDeferred();
+
+    mockResumeApi.listResumes
+      .mockResolvedValueOnce({
+        items: [row1, row2],
+        pagination: { limit: 12, offset: 0, total: 2, hasMore: false },
+      })
+      .mockResolvedValue({
+        items: [copy2, copy1, row1, row2],
+        pagination: { limit: 12, offset: 0, total: 4, hasMore: false },
+      });
+
+    mockResumeApi.getResumeById.mockImplementation((id) => {
+      if (id === row1.id) return getDeferred1.promise;
+      if (id === row2.id) return getDeferred2.promise;
+      return Promise.reject(new Error("Unexpected id"));
+    });
+    mockResumeApi.createResume.mockImplementation((payload) => {
+      if (payload.title === "Alpha Resume (Copy)") return Promise.resolve(copy1);
+      if (payload.title === "Beta Resume (Copy)") return Promise.resolve(copy2);
+      return Promise.reject(new Error("Unexpected title"));
+    });
+
+    render(
+      <ToastProvider>
+        <MemoryRouter initialEntries={["/dashboard"]}>
+          <Routes>
+            <Route path="/dashboard" element={<Dashboard />} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
+    );
+
+    await waitFor(() => expect(screen.getByText("Alpha Resume")).toBeTruthy());
+    expect(screen.getByText("Beta Resume")).toBeTruthy();
+
+    const copyButtons = screen.getAllByRole("button", { name: /copy resume/i });
+    expect(copyButtons).toHaveLength(2);
+
+    // Start duplicating card 1, then immediately start duplicating card 2 while card 1 is still pending
+    fireEvent.click(copyButtons[0]);
+    fireEvent.click(copyButtons[1]);
+
+    expect(mockResumeApi.getResumeById).toHaveBeenCalledTimes(2);
+    expect(mockResumeApi.getResumeById).toHaveBeenNthCalledWith(1, row1.id);
+    expect(mockResumeApi.getResumeById).toHaveBeenNthCalledWith(2, row2.id);
+
+    await act(async () => {
+      getDeferred1.resolve(row1);
+      getDeferred2.resolve(row2);
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(mockResumeApi.createResume).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByText("Alpha Resume (Copy)")).toBeTruthy());
+    expect(screen.getByText("Beta Resume (Copy)")).toBeTruthy();
+  });
 });
 
 function activateRadixTab(tabEl) {
