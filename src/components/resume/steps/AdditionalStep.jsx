@@ -1,12 +1,24 @@
-import React, { useContext } from "react";
+import React, { useContext, useId, useRef } from "react";
 import { ResumeInfoContext } from "../../../context/ResumeInfoContext";
 import { Input } from "../../ui/input";
+import { Textarea } from "../../ui/textarea";
 import { Label } from "../../ui/label";
 import { Button } from "../../ui/button";
 import { Card, CardContent } from "../../ui/card";
 import {
-  FolderGit2, Award, Languages, Heart, Plus, Trash,
-  CheckCircle2, Circle,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../../ui/select";
+import {
+  Award,
+  Languages,
+  Heart,
+  Plus,
+  Trash,
+  CheckCircle2,
 } from "lucide-react";
 
 // ─── Section configs ──────────────────────────────────────────────────────────
@@ -15,7 +27,6 @@ const SECTIONS = [
     key: "certifications",
     title: "Certifications",
     icon: Award,
-    color: "blue",
     description: "Professional certifications & licenses",
     empty: { id: "", name: "", issuer: "", date: "", url: "" },
     fields: [
@@ -29,13 +40,13 @@ const SECTIONS = [
     key: "languages",
     title: "Languages",
     icon: Languages,
-    color: "purple",
     description: "Languages you speak or write",
     empty: { id: "", name: "", proficiency: "Conversational" },
     fields: [
       { key: "name",        label: "Language", placeholder: "Spanish", span: 2, legacyKey: "language" },
       {
         key: "proficiency", label: "Proficiency", type: "select", span: 2, legacyKey: "level",
+        placeholder: "Select proficiency",
         options: ["Native", "Fluent", "Professional", "Conversational", "Elementary"],
       },
     ],
@@ -44,7 +55,6 @@ const SECTIONS = [
     key: "volunteer",
     title: "Volunteer Work",
     icon: Heart,
-    color: "red",
     description: "Volunteering & community involvement",
     empty: { id: "", role: "", organization: "", startDate: "", endDate: "", description: "" },
     fields: [
@@ -59,7 +69,6 @@ const SECTIONS = [
     key: "awards",
     title: "Awards & Honors",
     icon: Award,
-    color: "amber",
     description: "Recognition, honors & achievements",
     empty: { id: "", title: "", issuer: "", date: "", description: "" },
     fields: [
@@ -71,39 +80,42 @@ const SECTIONS = [
   },
 ];
 
-const colorMap = {
-  blue:   { badge: "bg-blue-50 border-blue-200",   icon: "text-blue-600 bg-blue-50",   ring: "ring-blue-400",   add: "border-blue-200 text-blue-500 hover:bg-blue-50" },
-  purple: { badge: "bg-purple-50 border-purple-200", icon: "text-purple-600 bg-purple-50", ring: "ring-purple-400", add: "border-purple-200 text-purple-500 hover:bg-purple-50" },
-  red:    { badge: "bg-red-50 border-red-200",     icon: "text-red-500 bg-red-50",     ring: "ring-red-400",    add: "border-red-200 text-red-500 hover:bg-red-50" },
-  amber:  { badge: "bg-amber-50 border-amber-200", icon: "text-amber-600 bg-amber-50", ring: "ring-amber-400",  add: "border-amber-200 text-amber-500 hover:bg-amber-50" },
-};
+function matchesEntry(candidate, candidateIndex, id, index) {
+  return id !== undefined && id !== null && id !== ""
+    ? candidate.id === id
+    : candidateIndex === index;
+}
 
 // ─── Per-section panel ────────────────────────────────────────────────────────
 const SectionPanel = ({ section }) => {
   const { resumeData, setResumeData } = useContext(ResumeInfoContext);
+  const panelId = useId();
+  const idSeqRef = useRef(0);
   const items = resumeData[section.key] || [];
-  const c = colorMap[section.color];
   const Icon = section.icon;
 
   const addItem = () => {
+    const nextId = `${Date.now()}-${++idSeqRef.current}`;
     setResumeData((prev) => ({
       ...prev,
-      [section.key]: [...(prev[section.key] || []), { ...section.empty, id: Date.now().toString() }],
+      [section.key]: [...(prev[section.key] || []), { ...section.empty, id: nextId }],
     }));
   };
 
-  const removeItem = (id) => {
+  const removeItem = (id, index) => {
     setResumeData((prev) => ({
       ...prev,
-      [section.key]: prev[section.key].filter((item) => item.id !== id),
+      [section.key]: (prev[section.key] || []).filter(
+        (item, itemIndex) => !matchesEntry(item, itemIndex, id, index)
+      ),
     }));
   };
 
-  const updateItem = (id, field, value) => {
+  const updateItem = (id, index, field, value) => {
     setResumeData((prev) => ({
       ...prev,
-      [section.key]: prev[section.key].map((item) =>
-        item.id === id ? { ...item, [field]: value } : item
+      [section.key]: (prev[section.key] || []).map((item, itemIndex) =>
+        matchesEntry(item, itemIndex, id, index) ? { ...item, [field]: value } : item
       ),
     }));
   };
@@ -111,75 +123,129 @@ const SectionPanel = ({ section }) => {
   return (
     <div className="space-y-3">
       {/* Section header */}
-      <div className={`flex items-center gap-3 p-3 rounded-xl border ${c.badge}`}>
-        <div className={`flex h-8 w-8 items-center justify-center rounded-lg ${c.icon}`}>
-          <Icon size={16} />
+      <div className="flex items-center gap-3 p-3 rounded-xl border border-border bg-card">
+        <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-primary/20 bg-primary-soft text-primary-soft-foreground">
+          <Icon size={16} aria-hidden="true" />
         </div>
-        <div className="flex-1">
+        <div className="flex-1 min-w-0">
           <p className="text-sm font-semibold text-foreground">{section.title}</p>
           <p className="text-xs text-muted-foreground">{section.description}</p>
         </div>
         {items.length > 0 && (
-          <CheckCircle2 size={16} className="text-green-500 flex-shrink-0" />
+          <CheckCircle2 size={16} className="text-success flex-shrink-0" aria-hidden="true" />
         )}
       </div>
 
       {/* Items */}
-      {items.map((item, index) => (
-        <Card key={item.id} className="border-orange-100">
-          <CardContent className="p-4">
-            <div className="flex justify-between items-center mb-3">
-              <span className="text-xs font-medium text-muted-foreground">
-                {(() => {
-                  const primaryField = section.fields[0];
-                  const primaryVal = primaryField && (item[primaryField.key] || (primaryField.legacyKey && item[primaryField.legacyKey]) || "").trim();
-                  return primaryVal || <span className="italic text-stone-400">(not specified)</span>;
-                })()}
-              </span>
-              <Button variant="ghost" size="icon-sm" onClick={() => removeItem(item.id)} className="text-muted-foreground hover:text-red-500 hover:bg-red-50 h-6 w-6">
-                <Trash size={13} />
-              </Button>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              {section.fields.map((field) => (
-                <div key={field.key} className={field.span === 2 ? "col-span-2" : "col-span-1"}>
-                  <Label className="text-xs mb-1 block">{field.label}</Label>
-                  {field.type === "select" ? (
-                    <select
-                      value={item[field.key] || (field.legacyKey && item[field.legacyKey]) || ""}
-                      onChange={(e) => updateItem(item.id, field.key, e.target.value)}
-                      className="w-full h-8 text-sm rounded-md border border-input bg-background px-2 focus:outline-none focus:ring-1 focus:ring-orange-300"
-                    >
-                      {field.options.map((opt) => (
-                        <option key={opt} value={opt}>{opt}</option>
-                      ))}
-                    </select>
-                  ) : field.multiline ? (
-                    <textarea
-                      value={item[field.key] || (field.legacyKey && item[field.legacyKey]) || ""}
-                      onChange={(e) => updateItem(item.id, field.key, e.target.value)}
-                      placeholder={field.placeholder}
-                      rows={2}
-                      className="w-full text-sm rounded-md border border-input bg-background px-3 py-1.5 focus:outline-none focus:ring-1 focus:ring-orange-300 resize-none"
-                    />
-                  ) : (
-                    <Input
-                      value={item[field.key] || (field.legacyKey && item[field.legacyKey]) || ""}
-                      onChange={(e) => updateItem(item.id, field.key, e.target.value)}
-                      placeholder={field.placeholder}
-                      className="h-8 text-sm"
-                    />
-                  )}
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      ))}
+      {items.map((item, index) => {
+        const entryKey = item.id || `${section.key}-${index}`;
+        const primaryField = section.fields[0];
+        const primaryVal =
+          primaryField &&
+          String(item[primaryField.key] || (primaryField.legacyKey && item[primaryField.legacyKey]) || "").trim();
+        const removeLabel = primaryVal
+          ? `Remove ${primaryVal}`
+          : `Remove ${section.title} entry ${index + 1}`;
+
+        return (
+          <Card key={entryKey} className="border-border bg-card">
+            <CardContent className="p-4">
+              <div className="flex justify-between items-center gap-2 mb-3">
+                <span className="text-xs font-medium text-muted-foreground truncate">
+                  {primaryVal || <span className="italic text-muted-foreground/70">(not specified)</span>}
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={removeLabel}
+                  title={removeLabel}
+                  onClick={() => removeItem(item.id, index)}
+                  className="text-muted-foreground hover:text-destructive hover:bg-destructive-soft h-7 w-7 flex-shrink-0"
+                >
+                  <Trash size={14} aria-hidden="true" />
+                </Button>
+              </div>
+              <div
+                data-slot="additional-fields-grid"
+                className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+              >
+                {section.fields.map((field) => {
+                  const fieldId = `${panelId}-${section.key}-${entryKey}-${field.key}`;
+                  const rawValue =
+                    item[field.key] || (field.legacyKey ? item[field.legacyKey] : "") || "";
+                  const fieldValue = typeof rawValue === "string" ? rawValue : String(rawValue);
+
+                  if (field.type === "select") {
+                    const selectOptions =
+                      fieldValue && !field.options.includes(fieldValue)
+                        ? [fieldValue, ...field.options]
+                        : field.options;
+
+                    return (
+                      <div key={field.key} className={field.span === 2 ? "sm:col-span-2" : "sm:col-span-1"}>
+                        <Label htmlFor={fieldId} className="text-xs mb-1.5 block">
+                          {field.label}
+                        </Label>
+                        <Select
+                          value={fieldValue}
+                          onValueChange={(nextValue) => updateItem(item.id, index, field.key, nextValue)}
+                        >
+                          <SelectTrigger id={fieldId} className="h-9 text-sm">
+                            <SelectValue placeholder={field.placeholder || `Select ${field.label.toLowerCase()}`} />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {selectOptions.map((opt) => (
+                              <SelectItem key={opt} value={opt}>
+                                {opt}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div key={field.key} className={field.span === 2 ? "sm:col-span-2" : "sm:col-span-1"}>
+                      <Label htmlFor={fieldId} className="text-xs mb-1.5 block">
+                        {field.label}
+                      </Label>
+                      {field.multiline ? (
+                        <Textarea
+                          id={fieldId}
+                          value={fieldValue}
+                          onChange={(e) => updateItem(item.id, index, field.key, e.target.value)}
+                          placeholder={field.placeholder}
+                          rows={2}
+                          className="min-h-[72px] text-sm resize-none"
+                        />
+                      ) : (
+                        <Input
+                          id={fieldId}
+                          value={fieldValue}
+                          onChange={(e) => updateItem(item.id, index, field.key, e.target.value)}
+                          placeholder={field.placeholder}
+                          className="h-9 text-sm"
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </CardContent>
+          </Card>
+        );
+      })}
 
       {/* Add button */}
-      <Button variant="outline" onClick={addItem} className="w-full border-dashed">
-        <Plus size={14} /> Add {section.title}
+      <Button
+        type="button"
+        variant="outline"
+        onClick={addItem}
+        className="w-full border-dashed border-primary/35 text-primary hover:bg-primary-soft hover:border-primary/50"
+      >
+        <Plus size={14} aria-hidden="true" /> Add {section.title}
       </Button>
     </div>
   );

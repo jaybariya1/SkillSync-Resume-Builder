@@ -199,7 +199,11 @@ describe("PersonalInfoStep — multipart Storage upload, validation & race prote
       target: { files: [new File(["jpg"], "new.jpg", { type: "image/jpeg" })] },
     });
 
-    await waitFor(() => expect(screen.getByText(/Upload rate limit exceeded/i)).toBeTruthy());
+    await waitFor(() => {
+      const alert = screen.getByRole("alert");
+      expect(alert.textContent).toContain("Failed to upload photo. Please try again.");
+    });
+    expect(document.body.textContent).not.toContain("Upload rate limit exceeded");
     expect(latestState.profilePhotoRef).toBe(STORAGE_REF_1);
     expect(latestState.profilePhoto).toBe(SIGNED_URL_1);
 

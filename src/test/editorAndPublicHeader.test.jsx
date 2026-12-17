@@ -15,6 +15,18 @@ const mockAuthState = vi.hoisted(() => ({
 
 const mockSignOut = vi.hoisted(() => vi.fn());
 
+const mockExportState = vi.hoisted(() => ({
+  handleExport: vi.fn(),
+  exporting: null,
+}));
+
+vi.mock("../hooks/useExport", () => ({
+  useExport: () => ({
+    handleExport: (...args) => mockExportState.handleExport(...args),
+    exporting: mockExportState.exporting,
+  }),
+}));
+
 vi.mock("../context/AuthContext.jsx", () => ({
   useAuth: () => mockAuthState.value,
 }));
@@ -53,6 +65,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   globalThis.ResizeObserver = MockResizeObserver;
   mockSignOut.mockResolvedValue({ error: null });
+  mockExportState.handleExport = vi.fn();
+  mockExportState.exporting = null;
   mockAuthState.value = {
     user: {
       id: "u-1",
@@ -77,9 +91,9 @@ afterEach(() => {
 
 // ─── 1. ResumeEditor AccountMenu Integration ──────────────────────────────────
 describe("ResumeEditor — AccountMenu integration & toolbar preservation", () => {
-  function EditorHarness({ mode = "create" }) {
+  function EditorHarness({ mode = "create", initialId = null, onDataChange }) {
     const [resumeData, setResumeData] = useState({
-      id: null,
+      id: initialId,
       title: "Staff Resume",
       sectionTitles: {},
       stepOrder: [1, 2, 3, 4, 5],
@@ -107,6 +121,13 @@ describe("ResumeEditor — AccountMenu integration & toolbar preservation", () =
       volunteer: [],
       awards: [],
     });
+    const updateResumeData = (updater) => {
+      setResumeData((prev) => {
+        const next = typeof updater === "function" ? updater(prev) : updater;
+        onDataChange?.(next);
+        return next;
+      });
+    };
     const [inputFields, setInputFields] = useState({
       linkedin: false,
       github: false,
@@ -119,7 +140,7 @@ describe("ResumeEditor — AccountMenu integration & toolbar preservation", () =
       <ResumeInfoContext.Provider
         value={{
           resumeData,
-          setResumeData,
+          setResumeData: updateResumeData,
           inputFields,
           setInputFields,
           isGenerating,
@@ -190,6 +211,167 @@ describe("ResumeEditor — AccountMenu integration & toolbar preservation", () =
     fireEvent.click(await screen.findByRole("menuitem", { name: /dashboard/i }));
     await waitFor(() => expect(screen.getByTestId("dashboard-route")).toBeTruthy());
   });
+
+  it("renders Export dropdown via Radix DropdownMenu with keyboard navigation, Escape focus restoration, export actions, and disabled/loading states", async () => {
+    const { rerender } = render(
+      <ToastProvider>
+        <MemoryRouter initialEntries={["/resume/new"]}>
+          <Routes>
+            <Route path="/resume/new" element={<EditorHarness mode="create" />} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
+    );
+
+    const exportTrigger = screen.getByRole("button", { name: /download resume/i });
+    expect(exportTrigger.getAttribute("aria-haspopup")).toBe("menu");
+    expect(exportTrigger.getAttribute("aria-expanded")).toBe("false");
+
+    // 1. Keyboard open (Enter) -> menu opens with all 3 formats and zero empty description <p> tags
+    exportTrigger.focus();
+    fireEvent.keyDown(exportTrigger, { key: "Enter" });
+    const menu = await screen.findByRole("menu");
+    expect(exportTrigger.getAttribute("aria-expanded")).toBe("true");
+
+    const pdfItem = within(menu).getByRole("menuitem", { name: /download as pdf/i });
+    const docxItem = within(menu).getByRole("menuitem", { name: /download as docx/i });
+    const txtItem = within(menu).getByRole("menuitem", { name: /download as txt/i });
+    expect(menu.querySelectorAll("p")).toHaveLength(0);
+    expect(menu.textContent).not.toContain("undefined");
+
+    // 2. Arrow-key navigation moves focus between menu items
+    await waitFor(() => expect(document.activeElement).toBe(pdfItem));
+    fireEvent.keyDown(pdfItem, { key: "ArrowDown" });
+    await waitFor(() => expect(document.activeElement).toBe(docxItem));
+    fireEvent.keyDown(docxItem, { key: "ArrowDown" });
+    await waitFor(() => expect(document.activeElement).toBe(txtItem));
+
+    // 3. Escape closes menu and restores focus to trigger
+    fireEvent.keyDown(menu, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    expect(exportTrigger.getAttribute("aria-expanded")).toBe("false");
+    await waitFor(() => expect(document.activeElement).toBe(exportTrigger));
+
+    // 4. Pointer open + select triggers handleExport for the chosen format
+    openRadixMenu(exportTrigger);
+    const reopenedMenu = await screen.findByRole("menu");
+    fireEvent.click(within(reopenedMenu).getByRole("menuitem", { name: /download as docx/i }));
+    expect(mockExportState.handleExport).toHaveBeenCalledWith("docx");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
+    // 5. Loading / disabled state disables all export items and updates trigger accessible name
+    mockExportState.exporting = "docx";
+    rerender(
+      <ToastProvider>
+        <MemoryRouter initialEntries={["/resume/new"]}>
+          <Routes>
+            <Route path="/resume/new" element={<EditorHarness mode="create" />} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
+    );
+
+    const loadingTrigger = screen.getByRole("button", { name: /download resume \(exporting docx\)/i });
+    openRadixMenu(loadingTrigger);
+    const loadingMenu = await screen.findByRole("menu");
+    const items = within(loadingMenu).getAllByRole("menuitem");
+    expect(items).toHaveLength(3);
+    for (const item of items) {
+      expect(item.getAttribute("aria-disabled")).toBe("true");
+    }
+  });
+
+  it("provides accessible SectionCard collapse/expand, SectionTitleEditor edit/reset, drag reordering, and clean Customize view without TemplatePicker", async () => {
+    let latestData = null;
+
+    const { container } = render(
+      <ToastProvider>
+        <MemoryRouter initialEntries={["/resume/res-1"]}>
+          <Routes>
+            <Route
+              path="/resume/:id"
+              element={
+                <EditorHarness
+                  mode="edit"
+                  initialId="res-1"
+                  onDataChange={(next) => {
+                    latestData = next;
+                  }}
+                />
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
+    );
+
+    // Dead TemplatePicker drawer must not be rendered
+    expect(screen.queryByText(/choose template/i)).toBeNull();
+
+    // 1. SectionCard collapse/expand button has accessible name, type="button", aria-expanded, aria-controls, and focus styling
+    const collapseBtn = screen.getByRole("button", { name: /collapse professional summary section/i });
+    expect(collapseBtn.getAttribute("type")).toBe("button");
+    expect(collapseBtn.getAttribute("aria-expanded")).toBe("true");
+    const panelId = collapseBtn.getAttribute("aria-controls");
+    expect(panelId).toBe("section-panel-summary");
+    expect(container.querySelector(`#${panelId}`)).toBeTruthy();
+    expect(collapseBtn.className).toContain("focus-visible:ring-2");
+
+    // Keyboard/button activation collapses and expands cleanly
+    collapseBtn.focus();
+    fireEvent.click(collapseBtn);
+    const expandBtn = screen.getByRole("button", { name: /expand professional summary section/i });
+    expect(expandBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(container.querySelector(`#${panelId}`)).toBeNull();
+
+    fireEvent.click(expandBtn);
+    expect(
+      screen.getByRole("button", { name: /collapse professional summary section/i }).getAttribute("aria-expanded")
+    ).toBe("true");
+    expect(container.querySelector(`#${panelId}`)).toBeTruthy();
+
+    // 2. SectionTitleEditor edit & reset buttons have accessible names, type="button", focus-visible visibility, and accessible input
+    const editTitleBtn = screen.getByRole("button", { name: /edit professional summary section title/i });
+    expect(editTitleBtn.getAttribute("type")).toBe("button");
+    expect(editTitleBtn.className).toContain("focus-visible:opacity-100");
+    expect(editTitleBtn.className).toContain("focus-visible:ring-2");
+
+    fireEvent.click(editTitleBtn);
+    const titleInput = screen.getByLabelText(/edit professional summary section title/i);
+    fireEvent.change(titleInput, { target: { value: "Career Overview" } });
+    fireEvent.keyDown(titleInput, { key: "Enter" });
+
+    expect(screen.getByText("Career Overview")).toBeTruthy();
+    expect(latestData?.sectionTitles?.[1]).toBe("Career Overview");
+
+    const resetTitleBtn = screen.getByRole("button", {
+      name: /reset career overview section title to professional summary/i,
+    });
+    expect(resetTitleBtn.getAttribute("type")).toBe("button");
+    expect(resetTitleBtn.className).toContain("focus-visible:opacity-100");
+    fireEvent.click(resetTitleBtn);
+
+    expect(
+      screen.getByRole("button", { name: /edit professional summary section title/i })
+    ).toBeTruthy();
+    expect(screen.queryByText("Career Overview")).toBeNull();
+    expect(latestData?.sectionTitles?.[1]).toBeUndefined();
+
+    // 3. Drag-and-drop reordering of middle sections remains intact
+    const sectionCards = container.querySelectorAll("[data-section-card]");
+    expect(sectionCards.length).toBe(7);
+    const summaryDragHandle = sectionCards[1].querySelector('[draggable="true"]');
+    const experienceCard = sectionCards[2];
+    fireEvent.dragStart(summaryDragHandle, { dataTransfer: { effectAllowed: "" } });
+    fireEvent.dragOver(experienceCard);
+    fireEvent.drop(experienceCard);
+    fireEvent.dragEnd(summaryDragHandle);
+    expect(latestData?.stepOrder).toEqual([2, 1, 3, 4, 5]);
+
+    // 4. Switching to Customize view still works cleanly without TemplatePicker
+    fireEvent.click(screen.getByRole("button", { name: /^customize$/i }));
+    expect(screen.getByText(/template & colors/i)).toBeTruthy();
+  }, 15000);
 });
 
 // ─── 2. Landing Header Hardening ──────────────────────────────────────────────

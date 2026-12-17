@@ -13,6 +13,60 @@ import {
 } from "../ui/dialog";
 import { sanitizeHtml } from "../../lib/sanitizeHtml";
 
+const AI_AUTH_ERROR_CODES = new Set([
+  "AUTH_REQUIRED",
+  "AUTH_SESSION_ERROR",
+  "AUTH_EXPIRED",
+  "AUTH_INVALID_TOKEN",
+  "AUTH_MISSING_HEADER",
+  "AUTH_MALFORMED_HEADER",
+  "AUTH_MISSING_TOKEN",
+  "AUTH_VERIFICATION_FAILED",
+]);
+
+const AI_ERROR_MESSAGES = {
+  AI_RATE_LIMIT_EXCEEDED: "Too many AI requests. Please wait a few minutes and try again.",
+  RATE_LIMIT_EXCEEDED: "Too many AI requests. Please wait a few minutes and try again.",
+  AI_UPSTREAM_RATE_LIMITED: "AI service is busy right now. Please try again shortly.",
+  AI_TIMEOUT: "AI request timed out. Please try again.",
+  NETWORK_ERROR: "Unable to reach the server. Please check your connection and try again.",
+  VALIDATION_ERROR: "Please check your input details and try again.",
+  INVALID_JSON: "Please check your input details and try again.",
+  PAYLOAD_TOO_LARGE: "Your input is too large to process. Shorten your prompt and try again.",
+  AI_UPSTREAM_ERROR: "AI service is temporarily unavailable. Please try again.",
+  AI_UPSTREAM_REJECTED: "AI service is temporarily unavailable. Please try again.",
+  AI_EMPTY_RESPONSE: "AI service is temporarily unavailable. Please try again.",
+  AI_MALFORMED_RESPONSE: "AI service is temporarily unavailable. Please try again.",
+};
+
+function getSafeAiErrorMessage(err) {
+  const code = typeof err?.code === "string" ? err.code : "";
+  const status = typeof err?.status === "number" ? err.status : 0;
+
+  if (status === 401 || AI_AUTH_ERROR_CODES.has(code)) {
+    return "Your session has expired. Please sign in again.";
+  }
+
+  if (Object.prototype.hasOwnProperty.call(AI_ERROR_MESSAGES, code)) {
+    return AI_ERROR_MESSAGES[code];
+  }
+
+  if (status === 429) {
+    return "Too many AI requests. Please wait a few minutes and try again.";
+  }
+  if (status === 503) {
+    return "AI service is busy right now. Please try again shortly.";
+  }
+  if (status === 504) {
+    return "AI request timed out. Please try again.";
+  }
+  if (status === 413) {
+    return "Your input is too large to process. Shorten your prompt and try again.";
+  }
+
+  return "Generation failed. Please try again.";
+}
+
 /**
  * AIAssistModal
  *
@@ -110,11 +164,11 @@ export default function AIAssistModal({
       const combined = [userPrompt, extraPrompt].filter(Boolean).join(". ");
       const generated = await onGenerate(combined, currentMode);
       if (!mountedRef.current || seq !== requestSeqRef.current) return;
-      setResult(generated || "");
+      setResult(typeof generated === "string" ? generated : "");
       setPhase("result");
     } catch (err) {
       if (!mountedRef.current || seq !== requestSeqRef.current) return;
-      setError(err?.message || "Generation failed. Please try again.");
+      setError(getSafeAiErrorMessage(err));
       setPhase("prompt");
     } finally {
       if (seq === requestSeqRef.current) {
@@ -191,6 +245,8 @@ export default function AIAssistModal({
           <div
             role="status"
             aria-live="polite"
+            aria-atomic="true"
+            aria-busy="true"
             className="flex flex-col items-center gap-4 py-8 text-center"
           >
             <div className="flex size-14 items-center justify-center rounded-full border border-primary/20 bg-primary-soft">

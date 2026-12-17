@@ -43,9 +43,14 @@ import {
 } from "lucide-react";
 import { debounce, isEqual } from "lodash";
 import GeneratingOverlay from "./GeneratingOverlay";
-import TemplatePicker from "./TemplatePicker";
 import CustomizePanel from "./CustomizePanel";
 import AccountMenu from "../navigation/AccountMenu.jsx";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "../ui/dropdown-menu";
 import { useAutoScroll } from "../../hooks/useAutoScroll";
 import { useExport } from "../../hooks/useExport";
 import { ScrollContext } from "../../context/ScrollContext";
@@ -54,6 +59,12 @@ import { useToast } from "../ui/toast.jsx";
 
 const AUTOSAVE_ERROR_TOAST_ID = "resume-autosave-error";
 const RESUME_LOAD_ERROR_TOAST_ID = "resume-load-error";
+
+const EXPORT_OPTIONS = [
+  { format: "pdf", label: "Download as PDF" },
+  { format: "docx", label: "Download as DOCX" },
+  { format: "txt", label: "Download as TXT" },
+];
 
 // ─── Step definitions (id matches index for sectionTitles map) ───────────────
 const STEP_DEFS = [
@@ -129,13 +140,13 @@ function SectionTitleEditor({
   const isModified = title !== defaultTitle;
 
   useEffect(() => {
-    if (editing) {
-      setDraft(title);
-      setTimeout(() => {
-        inputRef.current?.focus();
-        inputRef.current?.select();
-      }, 50);
-    }
+    if (!editing) return undefined;
+    setDraft(title);
+    const timer = setTimeout(() => {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    }, 50);
+    return () => clearTimeout(timer);
   }, [editing]);
 
   const commit = () => {
@@ -149,13 +160,14 @@ function SectionTitleEditor({
       {editing ? (
         <span className="relative inline-flex items-center">
           <span
-            aria-hidden
-            className="invisible absolute whitespace-pr  font-semibold pointer-events-none"
+            aria-hidden="true"
+            className="invisible absolute whitespace-pre font-semibold pointer-events-none"
           >
             {draft.length >= 7 ? draft : "XXXXXXX"}
           </span>
           <input
             ref={inputRef}
+            aria-label={`Edit ${defaultTitle} section title`}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onBlur={commit}
@@ -164,7 +176,7 @@ function SectionTitleEditor({
               if (e.key === "Escape") setEditing(false);
             }}
             style={{ width: `min(max(${Math.max(7, draft.length)}ch, 7ch),30ch)` }}
-            className="border-b-2 text-lg outline-none focus:border-[#f97316] selection:bg-orange-100  font-semibold bg-transparent"
+            className="border-b-2 border-primary/50 text-lg outline-none focus:border-primary selection:bg-primary-soft font-semibold bg-transparent"
           />
         </span>
       ) : (
@@ -172,20 +184,24 @@ function SectionTitleEditor({
           <span className="font-semibold truncate text-lg pb-0.5">{title}</span>
           {!isModified && (
             <button
+              type="button"
               onClick={() => setEditing(true)}
               title="Edit section title"
-              className="opacity-0 group-hover/title:opacity-100 flex-shrink-0 p-0.5 rounded text-stone-400 hover:text-orange-500 hover:bg-orange-50 transition-all duration-150"
+              aria-label={`Edit ${title} section title`}
+              className="opacity-0 group-hover/title:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 flex-shrink-0 p-1 rounded text-muted-foreground hover:text-primary hover:bg-primary-soft transition-all duration-150"
             >
-              <Pencil size={12} />
+              <Pencil size={12} aria-hidden="true" />
             </button>
           )}
           {isModified && (
             <button
+              type="button"
               onClick={onReset}
               title="Reset to default title"
-              className="opacity-0 group-hover/title:opacity-100 flex-shrink-0 p-0.5 rounded text-stone-400 hover:text-orange-500 hover:bg-orange-50 transition-all duration-150"
+              aria-label={`Reset ${title} section title to ${defaultTitle}`}
+              className="opacity-0 group-hover/title:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 flex-shrink-0 p-1 rounded text-muted-foreground hover:text-primary hover:bg-primary-soft transition-all duration-150"
             >
-              <RotateCcw size={12} />
+              <RotateCcw size={12} aria-hidden="true" />
             </button>
           )}
         </>
@@ -231,6 +247,7 @@ function SectionCard({
 }) {
   const Icon = stepDef.icon;
   const fixed = stepDef.fixed;
+  const contentId = `section-panel-${stepDef.key}`;
 
   return (
     <div
@@ -248,7 +265,7 @@ function SectionCard({
             className="flex-shrink-0 p-1 text-stone-300"
             title={fixed === "top" ? "Always first" : "Always last"}
           >
-            <Lock size={13} />
+            <Lock size={13} aria-hidden="true" />
           </div>
         ) : (
           <div
@@ -256,11 +273,11 @@ function SectionCard({
             className="flex-shrink-0 cursor-grab active:cursor-grabbing p-1 rounded hover:bg-orange-100 text-stone-300 hover:text-orange-500 transition-colors"
             title="Drag to reorder section"
           >
-            <GripVertical size={15} />
+            <GripVertical size={15} aria-hidden="true" />
           </div>
         )}
 
-        <Icon className="w-4 h-4 text-orange-500 flex-shrink-0" />
+        <Icon className="w-4 h-4 text-orange-500 flex-shrink-0" aria-hidden="true" />
 
         <SectionTitleEditor
           stepId={stepDef.id}
@@ -272,20 +289,25 @@ function SectionCard({
 
         {/* Collapse toggle */}
         <button
+          type="button"
           onClick={onToggleCollapse}
-          className="flex-shrink-0 ml-auto p-1 rounded hover:bg-orange-100 text-stone-400 hover:text-orange-500 transition-colors"
+          aria-expanded={!collapsed}
+          aria-controls={contentId}
+          aria-label={collapsed ? `Expand ${title} section` : `Collapse ${title} section`}
           title={collapsed ? "Expand" : "Collapse"}
+          className="flex-shrink-0 ml-auto p-1.5 rounded-md text-muted-foreground hover:bg-primary-soft hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 transition-colors"
         >
           <ChevronUp
             size={15}
-            className={`transition-transform duration-200 ${collapsed ? "rotate-180" : ""}`}
+            aria-hidden="true"
+            className={`transition-transform duration-200 motion-reduce:transition-none ${collapsed ? "rotate-180" : ""}`}
           />
         </button>
       </div>
 
       {/* Content */}
       {!collapsed && (
-        <div className="p-4">
+        <div id={contentId} className="p-4">
           <StepContent stepId={stepDef.id} />
         </div>
       )}
@@ -307,9 +329,7 @@ export default function ResumeEditor({ mode }) {
 
   // ── view / UI state ──────────────────────────────────────────────────────
   const [activeView, setActiveView] = useState("edit");
-  const [showExportMenu, setShowExportMenu] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
-  const exportMenuRef = useRef(null);
   const titleInputRef = useRef(null);
 
   // ── export ───────────────────────────────────────────────────────────────
@@ -459,16 +479,6 @@ export default function ResumeEditor({ mode }) {
       isInitialMount.current = false;
     }
   }, [resumeData?.id]);
-
-  // ── close export menu on outside click ──────────────────────────────────
-  useEffect(() => {
-    const h = (e) => {
-      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target))
-        setShowExportMenu(false);
-    };
-    document.addEventListener("mousedown", h);
-    return () => document.removeEventListener("mousedown", h);
-  }, []);
 
   // ── focus title input ────────────────────────────────────────────────────
   useEffect(() => {
@@ -719,12 +729,6 @@ export default function ResumeEditor({ mode }) {
   return (
     <div>
       <GeneratingOverlay />
-      <TemplatePicker
-        isOpen={false}
-        onClose={() => {}}
-        selectedId={selectedId} 
-        onSelect={setSelectedId}
-      />
 
       <ScrollContext.Provider
         value={{ startAutoScroll, updatePointer, stopAutoScroll }}
@@ -812,49 +816,72 @@ export default function ResumeEditor({ mode }) {
 
             {/* RIGHT: export dropdown + user */}
             <div className="flex items-center gap-2 w-[260px] flex-shrink-0 justify-end">
-              {/* Export dropdown */}
-              <div className="relative" ref={exportMenuRef}>
-                <Button
-                  variant="default"
-                  onClick={() => setShowExportMenu((v) => !v)}
-                  className="flex items-center gap-1.5 bg-gradient-to-r from-orange-500 to-red-500 hover:from-orange-600 hover:to-red-600 text-white pr-3"
-                >
-                  {exporting ? (
-                    <svg className="animate-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><circle cx="12" cy="12" r="10" strokeOpacity="0.25"/><path d="M12 2a10 10 0 0 1 10 10" /></svg>
-                  ) : (
-                    <Download size={14} />
-                  )}
-                  Download
-                  <ChevronDown size={12} className={`transition-transform duration-150 ${showExportMenu ? "rotate-180" : ""}`} />
-                </Button>
-
-                {showExportMenu && (
-                  <div className="absolute right-0 top-full mt-2 w-52 bg-white rounded-xl shadow-xl border border-[#fde3c8] overflow-hidden z-50">
-                   
-                    {[
-                      { format: "pdf",  label: "Download as PDF", icon: "📄", color: "#dc2626" },
-                      { format: "docx", label: "Download as DOCX",  icon: "📝", color: "#2563eb" },
-                      { format: "txt",  label: "Download as TXT",      icon: "📋", color: "#059669" },
-                    ].map(({ format, label, desc, icon, color }) => (
-                      <button
-                        key={format}
-                        disabled={!!exporting}
-                        onClick={() => { setShowExportMenu(false); handleExport(format); }}
-                        className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-[#fff7ed] transition-colors disabled:opacity-50"
+              {/* Export dropdown (Radix DropdownMenu) */}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="default"
+                    data-slot="export-menu-trigger"
+                    aria-label={exporting ? `Download resume (exporting ${exporting.toUpperCase()})` : "Download resume"}
+                    className="flex items-center gap-1.5 pr-3"
+                  >
+                    {exporting ? (
+                      <svg
+                        aria-hidden="true"
+                        className="animate-spin motion-reduce:animate-none"
+                        width="14"
+                        height="14"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.5"
                       >
-                        <span className="text-xl leading-none">{icon}</span>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-semibold text-stone-800">{label}</p>
-                          <p className="text-xs text-stone-400">{desc}</p>
-                        </div>
-                        {exporting === format && (
-                          <svg className="animate-spin flex-shrink-0" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2.5"><circle cx="12" cy="12" r="10" strokeOpacity="0.25"/><path d="M12 2a10 10 0 0 1 10 10" /></svg>
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
+                        <circle cx="12" cy="12" r="10" strokeOpacity="0.25" />
+                        <path d="M12 2a10 10 0 0 1 10 10" />
+                      </svg>
+                    ) : (
+                      <Download size={14} aria-hidden="true" />
+                    )}
+                    <span>Download</span>
+                    <ChevronDown
+                      size={12}
+                      aria-hidden="true"
+                      className="transition-transform duration-150 [[data-state=open]>&]:rotate-180"
+                    />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-52">
+                  {EXPORT_OPTIONS.map(({ format, label }) => (
+                    <DropdownMenuItem
+                      key={format}
+                      disabled={Boolean(exporting)}
+                      onSelect={() => handleExport(format)}
+                      className="flex items-center justify-between gap-2.5 py-2.5"
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <FileText className="size-4 text-primary shrink-0" aria-hidden="true" />
+                        <span className="font-medium text-foreground truncate">{label}</span>
+                      </span>
+                      {exporting === format && (
+                        <svg
+                          aria-hidden="true"
+                          className="animate-spin motion-reduce:animate-none flex-shrink-0 text-primary"
+                          width="14"
+                          height="14"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.5"
+                        >
+                          <circle cx="12" cy="12" r="10" strokeOpacity="0.25" />
+                          <path d="M12 2a10 10 0 0 1 10 10" />
+                        </svg>
+                      )}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
               <AccountMenu showName signOutRedirect="/auth" />
             </div>
           </header>

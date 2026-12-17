@@ -11,7 +11,7 @@ export default function GeneratingOverlay() {
   return (
     <div
       data-slot="generating-overlay"
-      className="fixed inset-0 z-[9999] flex items-center justify-center overflow-y-auto bg-background/80 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-background/80 p-4 backdrop-blur-sm"
     >
       <div
         role="status"

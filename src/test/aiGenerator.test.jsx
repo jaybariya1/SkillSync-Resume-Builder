@@ -378,7 +378,7 @@ describe("AIAssistModal — Radix Dialog accessibility, lifecycle & security", (
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("surfaces generation errors cleanly and returns to prompt phase for retry", async () => {
+  it("surfaces generation errors safely without leaking raw messages and returns to prompt phase for retry", async () => {
     const onGenerate = vi
       .fn()
       .mockRejectedValueOnce(new Error("AI service temporarily busy"))
@@ -397,7 +397,8 @@ describe("AIAssistModal — Radix Dialog accessibility, lifecycle & security", (
 
     fireEvent.click(screen.getByRole("button", { name: /generate with ai/i }));
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("AI service temporarily busy");
+    expect(alert.textContent).toContain("Generation failed. Please try again.");
+    expect(document.body.textContent).not.toContain("AI service temporarily busy");
 
     // Retry succeeds
     fireEvent.click(screen.getByRole("button", { name: /generate with ai/i }));

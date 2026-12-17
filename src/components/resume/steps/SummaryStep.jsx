@@ -1,6 +1,8 @@
-import React, { useContext, useEffect, useRef, useState } from "react";
+import React, { useContext, useEffect, useId, useRef, useState } from "react";
 import { ResumeInfoContext } from "../../../context/ResumeInfoContext";
 import { Button } from "../../ui/button";
+import { Input } from "../../ui/input";
+import { Label } from "../../ui/label";
 import { useToast } from "../../ui/toast.jsx";
 import RichTextEditor from "../TextEditor";
 import AIAssistModal from "../AIAssistModal";
@@ -8,11 +10,13 @@ import { Sparkles, RefreshCw, Lightbulb } from "lucide-react";
 import { generateSummary, suggestJobTitles } from "../../../services/aiGenerator";
 
 const SummaryStep = () => {
-  const { resumeData, setResumeData, setIsGenerating } = useContext(ResumeInfoContext);
+  const { resumeData, setResumeData } = useContext(ResumeInfoContext);
   const { toast } = useToast();
   const [titleSuggestions, setTitleSuggestions] = useState([]);
   const [loadingTitles, setLoadingTitles] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
+  const roleInputId = useId();
+  const summaryLabelId = useId();
   const mountedRef = useRef(true);
   const suggestInFlightRef = useRef(false);
 
@@ -56,22 +60,16 @@ const SummaryStep = () => {
   };
 
   const handleAIGenerate = async (userPrompt, mode) => {
-    setIsGenerating(true);
-    try {
-      const result = await generateSummary({
-        role: resumeData.role,
-        firstName: resumeData.firstName,
-        lastName: resumeData.lastName,
-        skills: resumeData.skills,
-        experience: resumeData.experience,
-        currentText: mode === "improve" ? resumeData.summary : "",
-        userPrompt,
-        mode,
-      });
-      return result;
-    } finally {
-      setIsGenerating(false);
-    }
+    return await generateSummary({
+      role: resumeData.role,
+      firstName: resumeData.firstName,
+      lastName: resumeData.lastName,
+      skills: resumeData.skills,
+      experience: resumeData.experience,
+      currentText: mode === "improve" ? resumeData.summary : "",
+      userPrompt,
+      mode,
+    });
   };
 
   return (
@@ -84,26 +82,46 @@ const SummaryStep = () => {
       {/* Role field with title suggestions */}
       <div className="space-y-2">
         <div className="flex items-center justify-between">
-          <label className="text-sm font-medium text-foreground">Job Title / Role</label>
-          <Button variant="ghost" size="sm" onClick={handleSuggestTitles} disabled={loadingTitles}
-            className="text-xs gap-1.5 text-orange-600 hover:text-orange-700 hover:bg-orange-50 h-7 px-2">
-            {loadingTitles ? <RefreshCw className="w-3 h-3 animate-spin" /> : <Lightbulb className="w-3 h-3" />}
+          <Label htmlFor={roleInputId}>Job Title / Role</Label>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={handleSuggestTitles}
+            disabled={loadingTitles}
+            className="text-xs gap-1.5 text-primary hover:text-primary-hover hover:bg-primary-soft h-7 px-2"
+          >
+            {loadingTitles ? (
+              <RefreshCw className="w-3 h-3 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+            ) : (
+              <Lightbulb className="w-3 h-3" aria-hidden="true" />
+            )}
             Suggest titles
           </Button>
         </div>
-        <input
+        <Input
+          id={roleInputId}
+          name="role"
           type="text"
           value={resumeData.role || ""}
           onChange={(e) => handleInputChange("role", e.target.value)}
           placeholder="e.g. Senior Software Engineer"
-          className="w-full px-3 py-2 text-sm rounded-[var(--radius)] border border-[#fde3c8] bg-white focus:outline-none focus:border-[#f97316] focus:ring-2 focus:ring-[#f97316]/20 transition-all"
         />
         {titleSuggestions.length > 0 && (
-          <div className="flex flex-wrap gap-1.5 p-3 bg-[#fff7ed] border border-[#fde3c8] rounded-[var(--radius)]">
-            <p className="w-full text-xs font-medium text-orange-700 mb-1">Click a title to apply:</p>
+          <div className="flex flex-wrap gap-1.5 p-3 bg-primary-soft border border-primary/20 rounded-lg">
+            <p className="w-full text-xs font-medium text-primary-soft-foreground mb-1">
+              Click a title to apply:
+            </p>
             {titleSuggestions.map((title) => (
-              <button key={title} onClick={() => { handleInputChange("role", title); setTitleSuggestions([]); }}
-                className="text-xs px-2.5 py-1 rounded-full bg-white border border-orange-200 text-orange-700 hover:bg-orange-100 transition-all">
+              <button
+                key={title}
+                type="button"
+                onClick={() => {
+                  handleInputChange("role", title);
+                  setTitleSuggestions([]);
+                }}
+                className="text-xs px-2.5 py-1 rounded-full bg-card border border-primary/25 text-primary-soft-foreground hover:bg-primary-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 transition-all"
+              >
                 {title}
               </button>
             ))}
@@ -114,13 +132,15 @@ const SummaryStep = () => {
       {/* Summary editor */}
       <div className="space-y-2">
         <div className="flex items-center justify-between">
-          <label className="text-sm font-medium text-foreground">Summary</label>
+          <Label id={summaryLabelId}>Summary</Label>
           <Button
+            type="button"
+            variant="ai"
             onClick={() => setAiOpen(true)}
             size="sm"
-            className="gap-1.5 bg-gradient-to-r from-orange-500 to-red-500 text-white border-0 hover:from-orange-600 hover:to-red-600 h-7 text-xs"
+            className="gap-1.5 h-7 text-xs"
           >
-            <Sparkles className="w-3 h-3" />
+            <Sparkles className="w-3 h-3" aria-hidden="true" />
             AI Assistant
           </Button>
         </div>

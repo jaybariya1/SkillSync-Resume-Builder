@@ -1,4 +1,4 @@
-import React, { useEffect, useContext, useState, useCallback } from "react";
+import React, { useEffect, useContext, useState, useId, useRef } from "react";
 import { ResumeInfoContext } from "../../../context/ResumeInfoContext";
 import RichTextEditor from "../TextEditor";
 import AIAssistModal from "../AIAssistModal";
@@ -10,13 +10,23 @@ import { generateExperienceBullets, improveExperience } from "../../../services/
 import { useDragSort } from "../../../hooks/useDragSort";
 import { useScrollContext } from "../../../context/ScrollContext";
 
+const getEntryKey = (exp, index) =>
+  exp && exp.id != null && exp.id !== "" ? String(exp.id) : `exp-${index}`;
+
+const matchesEntry = (candidate, candidateIndex, key, index, hasId) =>
+  hasId
+    ? candidate != null && String(candidate.id) === key
+    : candidateIndex === index;
+
 const ExperienceStep = () => {
-  const { resumeData, setResumeData, setIsGenerating } = useContext(ResumeInfoContext);
-  const [aiOpenFor,  setAiOpenFor]  = useState(null);
-  const [collapsed,  setCollapsed]  = useState({});   // { [exp.id]: bool }
+  const { resumeData, setResumeData } = useContext(ResumeInfoContext);
+  const [aiOpenFor, setAiOpenFor] = useState(null);
+  const [collapsed, setCollapsed] = useState({});   // { [entryKey]: bool }
+  const idPrefix = useId();
+  const idSeqRef = useRef(0);
 
   const addExperience = () => {
-    const newId = Date.now().toString();
+    const newId = `${Date.now()}-${++idSeqRef.current}`;
     setResumeData((prev) => ({
       ...prev,
       experience: [...(prev.experience || []), {
@@ -25,149 +35,242 @@ const ExperienceStep = () => {
       }],
     }));
     // New cards start expanded
-    setCollapsed(prev => ({ ...prev, [newId]: false }));
+    setCollapsed((prev) => ({ ...prev, [newId]: false }));
   };
 
   useEffect(() => {
     if (!resumeData.experience || resumeData.experience.length === 0) addExperience();
   }, []);
 
-  const updateExperience = (id, field, value) => {
+  const updateExperience = (key, index, hasId, field, value) => {
     setResumeData((prev) => ({
       ...prev,
-      experience: prev.experience.map((exp) => exp.id === id ? { ...exp, [field]: value } : exp),
+      experience: (prev.experience || []).map((exp, idx) =>
+        matchesEntry(exp, idx, key, index, hasId) ? { ...exp, [field]: value } : exp
+      ),
     }));
   };
 
-  const removeExperience = (id) => {
+  const removeExperience = (key, index, hasId) => {
     setResumeData((prev) => ({
       ...prev,
-      experience: prev.experience.filter((exp) => exp.id !== id),
+      experience: (prev.experience || []).filter(
+        (exp, idx) => !matchesEntry(exp, idx, key, index, hasId)
+      ),
     }));
-    setCollapsed(prev => { const n = { ...prev }; delete n[id]; return n; });
+    setCollapsed((prev) => {
+      const n = { ...prev };
+      delete n[key];
+      return n;
+    });
   };
 
-  const toggleCollapse = (id) =>
-    setCollapsed(prev => ({ ...prev, [id]: !prev[id] }));
+  const toggleCollapse = (key) =>
+    setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }));
 
   const handleAIGenerate = async (exp, userPrompt, mode) => {
-    setIsGenerating(true);
-    try {
-      if (mode === "improve") return await improveExperience({ jobTitle: exp.title, currentText: exp.description, userPrompt });
-      return await generateExperienceBullets({ jobTitle: exp.title, company: exp.company, skills: resumeData.skills, currentText: exp.description, userPrompt });
-    } finally {
-      setIsGenerating(false);
+    if (mode === "improve") {
+      return await improveExperience({ jobTitle: exp.title, currentText: exp.description, userPrompt });
     }
+    return await generateExperienceBullets({
+      jobTitle: exp.title,
+      company: exp.company,
+      skills: resumeData.skills,
+      currentText: exp.description,
+      userPrompt,
+    });
   };
 
   const experiences = resumeData.experience || [];
-  const activeExp   = experiences.find((e) => e.id === aiOpenFor);
+  const activeExpIndex = aiOpenFor
+    ? experiences.findIndex((e, idx) => getEntryKey(e, idx) === aiOpenFor)
+    : -1;
+  const activeExp = activeExpIndex >= 0 ? experiences[activeExpIndex] : null;
+  const activeExpHasId = Boolean(activeExp && activeExp.id != null && activeExp.id !== "");
 
   const { startAutoScroll, updatePointer, stopAutoScroll } = useScrollContext();
 
   const { getDragProps, overIndex } = useDragSort(
     experiences,
     (reordered) => setResumeData((prev) => ({ ...prev, experience: reordered })),
-    { collapsed, setCollapsed, getId: (item) => item.id },
+    { collapsed, setCollapsed, getId: (item) => (item?.id != null ? String(item.id) : "") },
     { startAutoScroll, updatePointer, stopAutoScroll }
   );
 
   return (
     <div className="space-y-3">
       <div>
-        <h3 className="font-semibold text-foreground mb-1">Work Experience</h3>
-        
+        <h3 className="font-heading font-semibold text-foreground mb-1">Work Experience</h3>
       </div>
 
       {experiences.map((exp, index) => {
-        const isCollapsed = !!collapsed[exp.id];
-        const isOver      = overIndex === index;
+        const hasId = Boolean(exp && exp.id != null && exp.id !== "");
+        const entryKey = getEntryKey(exp, index);
+        const isCollapsed = !!collapsed[entryKey];
+        const isOver = overIndex === index;
         const filled = [exp.title, exp.company].filter(Boolean);
-        const label = filled.length > 0 ? filled.join(" @ ") : <span className="italic text-stone-400">(not specified)</span>;
+        const entryName = filled.length > 0 ? filled.join(" at ") : `experience entry ${index + 1}`;
+        const label = filled.length > 0 ? (
+          filled.join(" @ ")
+        ) : (
+          <span className="italic text-muted-foreground">(not specified)</span>
+        );
+
+        const fieldBase = `${idPrefix}-${entryKey}`;
+        const panelId = `${fieldBase}-panel`;
+        const titleId = `${fieldBase}-title`;
+        const companyId = `${fieldBase}-company`;
+        const locationId = `${fieldBase}-location`;
+        const startDateId = `${fieldBase}-start-date`;
+        const endDateId = `${fieldBase}-end-date`;
+        const currentId = `${fieldBase}-current`;
 
         return (
           <div
-            key={exp.id}
+            key={entryKey}
             {...getDragProps(index)}
-            className={`rounded-xl border bg-white transition-all duration-150
-              shadow-[0_2px_8px_rgba(249,115,22,0.08)] hover:shadow-[0_4px_16px_rgba(249,115,22,0.13)]
-              ${isOver ? "ring-2 ring-orange-400 ring-offset-2 scale-[1.01] shadow-[0_6px_20px_rgba(249,115,22,0.18)]" : "border-orange-200"}`}
+            className={`rounded-xl border bg-card transition-all duration-150 shadow-xs hover:shadow-sm ${
+              isOver
+                ? "ring-2 ring-primary ring-offset-2 scale-[1.01] shadow-md border-primary/40"
+                : "border-border"
+            }`}
           >
             {/* ── Card Header ── */}
-            <div className="flex items-center gap-2 px-4 py-3 bg-gradient-to-r from-orange-50 to-white rounded-t-xl border-b border-orange-100">
+            <div
+              className={`flex items-center gap-2 px-4 py-3 bg-primary-soft/50 transition-colors ${
+                isCollapsed ? "rounded-xl" : "rounded-t-xl border-b border-border/70"
+              }`}
+            >
               {/* Grip */}
-              <div className="cursor-grab active:cursor-grabbing p-1 rounded hover:bg-orange-100 text-stone-300 hover:text-orange-500 transition-colors flex-shrink-0" title="Drag to reorder">
-                <GripVertical size={15} />
+              <div
+                className="cursor-grab active:cursor-grabbing p-1 rounded hover:bg-primary-soft text-muted-foreground hover:text-primary transition-colors flex-shrink-0"
+                title="Drag to reorder"
+                aria-hidden="true"
+              >
+                <GripVertical size={15} aria-hidden="true" />
               </div>
 
               {/* Title */}
-              <span className="flex-1 text-sm font-semibold text-stone-700 truncate">{label}</span>
+              <span className="flex-1 text-sm font-semibold text-foreground truncate">{label}</span>
 
               {/* Delete */}
               <button
-                onClick={(e) => { e.stopPropagation(); removeExperience(exp.id); }}
-                className="flex-shrink-0 p-1 rounded hover:bg-red-50 text-stone-300 hover:text-red-500 transition-colors"
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  removeExperience(entryKey, index, hasId);
+                }}
+                aria-label={`Remove ${entryName}`}
+                className="flex-shrink-0 p-1.5 rounded-md text-muted-foreground hover:bg-destructive-soft hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors"
                 title="Remove"
               >
-                <Trash size={14} />
+                <Trash size={14} aria-hidden="true" />
               </button>
 
               {/* Collapse toggle */}
               <button
-                onClick={() => toggleCollapse(exp.id)}
-                className="flex-shrink-0 p-1 rounded hover:bg-orange-100 text-stone-400 hover:text-orange-500 transition-colors"
+                type="button"
+                onClick={() => toggleCollapse(entryKey)}
+                aria-expanded={!isCollapsed}
+                aria-controls={panelId}
+                aria-label={`${isCollapsed ? "Expand" : "Collapse"} ${entryName}`}
+                className="flex-shrink-0 p-1.5 rounded-md text-muted-foreground hover:bg-primary-soft hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors"
                 title={isCollapsed ? "Expand" : "Collapse"}
               >
-                <ChevronUp size={15} className={`transition-transform duration-200 ${isCollapsed ? "rotate-180" : ""}`} />
+                <ChevronUp
+                  size={15}
+                  aria-hidden="true"
+                  className={`transition-transform duration-200 ${isCollapsed ? "rotate-180" : ""}`}
+                />
               </button>
             </div>
 
             {/* ── Card Body ── */}
             {!isCollapsed && (
-              <div className="p-4 space-y-4">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div id={panelId} className="p-4 space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <Label className="text-xs">Job Title</Label>
-                    <Input value={exp.title} className="mt-1 h-9 text-sm"
-                      onChange={(e) => updateExperience(exp.id, "title", e.target.value)} placeholder="Software Engineer" />
+                    <Label htmlFor={titleId} className="text-xs">Job Title</Label>
+                    <Input
+                      id={titleId}
+                      value={exp.title || ""}
+                      className="mt-1 h-9 text-sm"
+                      onChange={(e) => updateExperience(entryKey, index, hasId, "title", e.target.value)}
+                      placeholder="Software Engineer"
+                    />
                   </div>
                   <div>
-                    <Label className="text-xs">Company</Label>
-                    <Input value={exp.company} className="mt-1 h-9 text-sm"
-                      onChange={(e) => updateExperience(exp.id, "company", e.target.value)} placeholder="Tech Corp" />
+                    <Label htmlFor={companyId} className="text-xs">Company</Label>
+                    <Input
+                      id={companyId}
+                      value={exp.company || ""}
+                      className="mt-1 h-9 text-sm"
+                      onChange={(e) => updateExperience(entryKey, index, hasId, "company", e.target.value)}
+                      placeholder="Tech Corp"
+                    />
                   </div>
                   <div>
-                    <Label className="text-xs">Location</Label>
-                    <Input value={exp.location} className="mt-1 h-9 text-sm"
-                      onChange={(e) => updateExperience(exp.id, "location", e.target.value)} placeholder="San Francisco, CA" />
+                    <Label htmlFor={locationId} className="text-xs">Location</Label>
+                    <Input
+                      id={locationId}
+                      value={exp.location || ""}
+                      className="mt-1 h-9 text-sm"
+                      onChange={(e) => updateExperience(entryKey, index, hasId, "location", e.target.value)}
+                      placeholder="San Francisco, CA"
+                    />
                   </div>
                   <div>
-                    <Label className="text-xs">Start Date</Label>
-                    <Input type="month" value={exp.startDate} className="mt-1 h-9 text-sm"
-                      onChange={(e) => updateExperience(exp.id, "startDate", e.target.value)} />
+                    <Label htmlFor={startDateId} className="text-xs">Start Date</Label>
+                    <Input
+                      id={startDateId}
+                      type="month"
+                      value={exp.startDate || ""}
+                      className="mt-1 h-9 text-sm"
+                      onChange={(e) => updateExperience(entryKey, index, hasId, "startDate", e.target.value)}
+                    />
                   </div>
                   <div>
-                    <Label className="text-xs">End Date</Label>
-                    <Input type="month" value={exp.endDate} disabled={exp.current} className="mt-1 h-9 text-sm"
-                      onChange={(e) => updateExperience(exp.id, "endDate", e.target.value)} />
+                    <Label htmlFor={endDateId} className="text-xs">End Date</Label>
+                    <Input
+                      id={endDateId}
+                      type="month"
+                      value={exp.endDate || ""}
+                      disabled={!!exp.current}
+                      className="mt-1 h-9 text-sm"
+                      onChange={(e) => updateExperience(entryKey, index, hasId, "endDate", e.target.value)}
+                    />
                   </div>
-                  <div className="flex items-center gap-2 mt-5">
-                    <input type="checkbox" id={`current-${exp.id}`} checked={exp.current}
-                      onChange={(e) => updateExperience(exp.id, "current", e.target.checked)} className="cursor-pointer" />
-                    <Label htmlFor={`current-${exp.id}`} className="text-xs cursor-pointer">Currently working here</Label>
+                  <div className="flex items-center gap-2 sm:mt-5">
+                    <input
+                      type="checkbox"
+                      id={currentId}
+                      checked={!!exp.current}
+                      onChange={(e) => updateExperience(entryKey, index, hasId, "current", e.target.checked)}
+                      className="h-4 w-4 rounded border-input accent-primary cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+                    />
+                    <Label htmlFor={currentId} className="text-xs cursor-pointer">
+                      Currently working here
+                    </Label>
                   </div>
                 </div>
 
                 <div>
                   <div className="flex items-center justify-between mb-2">
                     <Label className="text-xs">Description</Label>
-                    <Button size="sm" onClick={() => setAiOpenFor(exp.id)}
-                      className="h-7 text-xs gap-1.5 bg-gradient-to-r from-orange-500 to-red-500 text-white border-0 hover:from-orange-600 hover:to-red-600">
-                      <Sparkles className="w-3 h-3" /> AI Assistant
+                    <Button
+                      type="button"
+                      variant="ai"
+                      size="xs"
+                      onClick={() => setAiOpenFor(entryKey)}
+                    >
+                      <Sparkles className="w-3 h-3" aria-hidden="true" /> AI Assistant
                     </Button>
                   </div>
-                  
-                  <RichTextEditor value={exp.description} onChange={(val) => updateExperience(exp.id, "description", val)} />
+
+                  <RichTextEditor
+                    value={exp.description || ""}
+                    onChange={(val) => updateExperience(entryKey, index, hasId, "description", val)}
+                  />
                 </div>
               </div>
             )}
@@ -175,13 +278,18 @@ const ExperienceStep = () => {
         );
       })}
 
-      <Button variant="outline" onClick={addExperience} className="w-full border-dashed border-orange-300 text-orange-600 hover:bg-orange-50 hover:border-orange-400">
-        <Plus className="h-4 w-4" /> Add Another Experience
+      <Button
+        type="button"
+        variant="outline"
+        onClick={addExperience}
+        className="w-full border-dashed border-primary/35 text-primary hover:bg-primary-soft hover:border-primary/50 hover:text-primary-hover"
+      >
+        <Plus className="h-4 w-4" aria-hidden="true" /> Add Another Experience
       </Button>
 
       {experiences.length === 0 && (
         <div className="text-center py-8 text-muted-foreground">
-          <Briefcase className="w-10 h-10 mx-auto mb-3 opacity-40" />
+          <Briefcase className="w-10 h-10 mx-auto mb-3 opacity-40" aria-hidden="true" />
           <p className="text-sm">No work experience added yet.</p>
         </div>
       )}
@@ -194,7 +302,10 @@ const ExperienceStep = () => {
           contextLabel="Experience description"
           contextHint={[activeExp.title, activeExp.company].filter(Boolean).join(" at ")}
           onGenerate={(userPrompt, mode) => handleAIGenerate(activeExp, userPrompt, mode)}
-          onApply={(result) => { updateExperience(activeExp.id, "description", result); setAiOpenFor(null); }}
+          onApply={(result) => {
+            updateExperience(aiOpenFor, activeExpIndex, activeExpHasId, "description", result);
+            setAiOpenFor(null);
+          }}
           disabled={!activeExp.title}
           disabledHint="Enter a Job Title for this experience first to enable AI writing."
         />
