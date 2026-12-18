@@ -9,6 +9,7 @@ const mockState = vi.hoisted(() => ({
   onAuthStateChange: vi.fn(),
   signInWithPassword: vi.fn(),
   signUp: vi.fn(),
+  signInWithOAuth: vi.fn(),
   verifyOtp: vi.fn(),
   resend: vi.fn(),
   resetPasswordForEmail: vi.fn(),
@@ -23,6 +24,7 @@ vi.mock("../lib/supabaseClient", () => ({
       onAuthStateChange: (...args) => mockState.onAuthStateChange(...args),
       signInWithPassword: (...args) => mockState.signInWithPassword(...args),
       signUp: (...args) => mockState.signUp(...args),
+      signInWithOAuth: (...args) => mockState.signInWithOAuth(...args),
       verifyOtp: (...args) => mockState.verifyOtp(...args),
       resend: (...args) => mockState.resend(...args),
       resetPasswordForEmail: (...args) => mockState.resetPasswordForEmail(...args),
@@ -765,5 +767,261 @@ describe("ResetPassword.jsx — Safe Error & URL Parameter Sanitization", () => 
       );
     });
     expect(screen.queryByText(/GoTrue/i)).toBeNull();
+  });
+});
+
+// ─── 7. Google OAuth Loading & Back-Navigation Recovery ──────────────────────
+describe("Auth.jsx — Google OAuth loading state & cancellation recovery", () => {
+  function setVisibilityState(state) {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => state,
+    });
+  }
+
+  afterEach(() => {
+    setVisibilityState("visible");
+  });
+
+  it("initiates Google OAuth in Sign In mode, keeps loading while redirect is pending, and leaves email submit independent", async () => {
+    mockState.signInWithOAuth.mockResolvedValue({
+      data: { provider: "google", url: "https://accounts.google.com/o/oauth2/v2/auth?client_id=test" },
+      error: null,
+    });
+
+    const { container } = renderAuth();
+    const googleBtn = screen.getByRole("button", { name: /continue with google/i });
+    const emailSubmitBtn = container.querySelector('button[type="submit"]');
+
+    fireEvent.click(googleBtn);
+
+    await waitFor(() => {
+      expect(mockState.signInWithOAuth).toHaveBeenCalledWith({
+        provider: "google",
+        options: { redirectTo: `${window.location.origin}/dashboard` },
+      });
+    });
+
+    // Google button shows redirecting state & is disabled; email submit does NOT show "Signing in…"
+    expect(googleBtn.disabled).toBe(true);
+    expect(googleBtn.textContent).toContain("Redirecting to Google");
+    expect(emailSubmitBtn.disabled).toBe(false);
+    expect(emailSubmitBtn.textContent).toContain("Sign in");
+    expect(screen.queryByText(/signing in…/i)).toBeNull();
+  });
+
+  it("initiates Google OAuth in Sign Up mode without turning email submit into Creating account…", async () => {
+    mockState.signInWithOAuth.mockResolvedValue({
+      data: { provider: "google", url: "https://accounts.google.com/o/oauth2/v2/auth?client_id=test" },
+      error: null,
+    });
+
+    const { container } = renderAuth();
+    fireEvent.click(screen.getByRole("button", { name: /^sign up$/i }));
+
+    const googleBtn = screen.getByRole("button", { name: /continue with google/i });
+    const emailSubmitBtn = container.querySelector('button[type="submit"]');
+    fireEvent.click(googleBtn);
+
+    await waitFor(() => {
+      expect(googleBtn.textContent).toContain("Redirecting to Google");
+    });
+
+    expect(googleBtn.disabled).toBe(true);
+    expect(emailSubmitBtn.disabled).toBe(false);
+    expect(emailSubmitBtn.textContent).toContain("Create free account");
+    expect(screen.queryByText(/creating account…/i)).toBeNull();
+  });
+
+  it("blocks rapid duplicate Google clicks so only one signInWithOAuth request runs", async () => {
+    let resolveOAuth;
+    mockState.signInWithOAuth.mockImplementation(
+      () => new Promise((res) => { resolveOAuth = res; })
+    );
+
+    renderAuth();
+    const googleBtn = screen.getByRole("button", { name: /continue with google/i });
+
+    fireEvent.click(googleBtn);
+    fireEvent.click(googleBtn);
+    fireEvent.click(googleBtn);
+
+    expect(mockState.signInWithOAuth).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveOAuth({
+        data: { provider: "google", url: "https://accounts.google.com/o/oauth2/v2/auth" },
+        error: null,
+      });
+    });
+  });
+
+  it("resets loading, releases the guard, and displays a safe error when OAuth initiation fails", async () => {
+    mockState.signInWithOAuth.mockResolvedValueOnce({
+      data: null,
+      error: { code: "unknown_oauth_err", message: "Raw provider secret leak: client_secret=xyz" },
+    });
+
+    renderAuth();
+    const googleBtn = screen.getByRole("button", { name: /continue with google/i });
+    fireEvent.click(googleBtn);
+
+    await waitFor(() => {
+      expect(googleBtn.disabled).toBe(false);
+      expect(screen.getByRole("alert").textContent).toContain("Unable to sign in");
+    });
+    expect(screen.queryByText(/client_secret/i)).toBeNull();
+    expect(googleBtn.textContent).toContain("Continue with Google");
+
+    // Guard was released — user can retry
+    mockState.signInWithOAuth.mockResolvedValueOnce({
+      data: { provider: "google", url: "https://accounts.google.com/o/oauth2/v2/auth" },
+      error: null,
+    });
+    fireEvent.click(googleBtn);
+    expect(mockState.signInWithOAuth).toHaveBeenCalledTimes(2);
+  });
+
+  it("resets loading and shows a safe error when Supabase returns no usable redirect URL", async () => {
+    mockState.signInWithOAuth.mockResolvedValueOnce({
+      data: { provider: "google", url: "" },
+      error: null,
+    });
+
+    renderAuth();
+    const googleBtn = screen.getByRole("button", { name: /continue with google/i });
+    fireEvent.click(googleBtn);
+
+    await waitFor(() => {
+      expect(googleBtn.disabled).toBe(false);
+      expect(screen.getByRole("alert").textContent).toContain(
+        "Unable to start sign-in with this provider right now"
+      );
+    });
+  });
+
+  it("recovers OAuth loading state on bfcache restoration (pageshow with persisted: true)", async () => {
+    mockState.signInWithOAuth.mockResolvedValue({
+      data: { provider: "google", url: "https://accounts.google.com/o/oauth2/v2/auth" },
+      error: null,
+    });
+
+    renderAuth();
+    const googleBtn = screen.getByRole("button", { name: /continue with google/i });
+    fireEvent.click(googleBtn);
+
+    await waitFor(() => {
+      expect(googleBtn.disabled).toBe(true);
+    });
+
+    // Non-persisted pageshow should NOT clear loading prematurely
+    await act(async () => {
+      const ev = new Event("pageshow");
+      Object.defineProperty(ev, "persisted", { value: false });
+      window.dispatchEvent(ev);
+    });
+    expect(googleBtn.disabled).toBe(true);
+
+    // Persisted bfcache restore (browser Back) MUST clear loading
+    await act(async () => {
+      const ev = new Event("pageshow");
+      Object.defineProperty(ev, "persisted", { value: true });
+      window.dispatchEvent(ev);
+    });
+    expect(googleBtn.disabled).toBe(false);
+    expect(googleBtn.textContent).toContain("Continue with Google");
+  });
+
+  it("does not clear loading when hidden, and resets when returning to visible after cancellation", async () => {
+    mockState.signInWithOAuth.mockResolvedValue({
+      data: { provider: "google", url: "https://accounts.google.com/o/oauth2/v2/auth" },
+      error: null,
+    });
+
+    renderAuth();
+    const googleBtn = screen.getByRole("button", { name: /continue with google/i });
+    fireEvent.click(googleBtn);
+
+    await waitFor(() => {
+      expect(googleBtn.disabled).toBe(true);
+    });
+
+    // Becoming hidden during redirect must NOT clear loading
+    await act(async () => {
+      setVisibilityState("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(googleBtn.disabled).toBe(true);
+
+    // Returning to visible after user cancelled/navigated back clears loading
+    await act(async () => {
+      setVisibilityState("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(googleBtn.disabled).toBe(false);
+    expect(googleBtn.textContent).toContain("Continue with Google");
+  });
+
+  it("clears stale OAuth loading state when switching between Sign In and Sign Up", async () => {
+    mockState.signInWithOAuth.mockResolvedValue({
+      data: { provider: "google", url: "https://accounts.google.com/o/oauth2/v2/auth" },
+      error: null,
+    });
+
+    renderAuth();
+    const googleBtn = screen.getByRole("button", { name: /continue with google/i });
+    fireEvent.click(googleBtn);
+
+    await waitFor(() => {
+      expect(googleBtn.disabled).toBe(true);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /^sign up$/i }));
+    const signUpGoogleBtn = screen.getByRole("button", { name: /continue with google/i });
+    expect(signUpGoogleBtn.disabled).toBe(false);
+    expect(signUpGoogleBtn.textContent).toContain("Continue with Google");
+  });
+
+  it("keeps email authentication loading independent so Google does not show redirecting spinner", async () => {
+    let resolveSignIn;
+    mockState.signInWithPassword.mockImplementation(
+      () => new Promise((res) => { resolveSignIn = res; })
+    );
+
+    const { container } = renderAuth();
+    fireEvent.change(screen.getByPlaceholderText("jane@example.com"), {
+      target: { value: "dev@example.com" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("Your password"), {
+      target: { value: "secret123" },
+    });
+    fireEvent.click(container.querySelector('button[type="submit"]'));
+
+    await waitFor(() => {
+      expect(screen.getByText(/signing in…/i)).toBeTruthy();
+    });
+    const googleBtn = screen.getByRole("button", { name: /continue with google/i });
+    expect(googleBtn.disabled).toBe(true);
+    expect(googleBtn.textContent).toContain("Continue with Google");
+    expect(googleBtn.textContent).not.toContain("Redirecting");
+
+    await act(async () => {
+      resolveSignIn({ data: { session: null }, error: { code: "invalid_credentials" } });
+    });
+    expect(googleBtn.disabled).toBe(false);
+  });
+
+  it("removes pageshow and visibilitychange recovery listeners on unmount", () => {
+    const removeWindowSpy = vi.spyOn(window, "removeEventListener");
+    const removeDocSpy = vi.spyOn(document, "removeEventListener");
+
+    const { unmount } = renderAuth();
+    unmount();
+
+    expect(removeWindowSpy).toHaveBeenCalledWith("pageshow", expect.any(Function));
+    expect(removeDocSpy).toHaveBeenCalledWith("visibilitychange", expect.any(Function));
+
+    removeWindowSpy.mockRestore();
+    removeDocSpy.mockRestore();
   });
 });

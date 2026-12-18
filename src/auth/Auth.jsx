@@ -67,6 +67,7 @@ export default function Auth() {
   const [isForgot, setIsForgot] = useState(initialMode === "forgot");
   const [resetSent, setResetSent] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [oauthProvider, setOauthProvider] = useState(null); // null | "google" | "github"
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPw, setShowConfirmPw] = useState(false);
   const [formData, setFormData] = useState({ name: "", email: "", password: "", confirmPassword: "" });
@@ -82,9 +83,21 @@ export default function Auth() {
   const otpEpochRef = useRef(0);
   const submitInFlightRef = useRef(null);
   const resendInFlightRef = useRef(null);
+  const oauthInFlightRef = useRef(null);
+  const oauthRedirectPendingRef = useRef(false);
+  const oauthSawHiddenRef = useRef(false);
   const cooldownTimerRef = useRef(null);
   const navigate = useNavigate();
   const auth = useAuth();
+
+  const resetOAuthState = useCallback(() => {
+    oauthInFlightRef.current = null;
+    oauthRedirectPendingRef.current = false;
+    oauthSawHiddenRef.current = false;
+    if (mountedRef.current) {
+      setOauthProvider(null);
+    }
+  }, []);
 
   const clearCooldownTimer = useCallback(() => {
     if (cooldownTimerRef.current !== null) {
@@ -118,9 +131,43 @@ export default function Auth() {
       otpEpochRef.current += 1;
       submitInFlightRef.current = null;
       resendInFlightRef.current = null;
+      oauthInFlightRef.current = null;
+      oauthRedirectPendingRef.current = false;
+      oauthSawHiddenRef.current = false;
       clearCooldownTimer();
     };
   }, [clearCooldownTimer]);
+
+  // Recover OAuth loading state when returning via browser bfcache (Back) or after tab/page was hidden
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof document === "undefined") {
+      return undefined;
+    }
+
+    const handlePageShow = (event) => {
+      if (event?.persisted && (oauthInFlightRef.current !== null || oauthRedirectPendingRef.current)) {
+        resetOAuthState();
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (oauthInFlightRef.current === null && !oauthRedirectPendingRef.current) {
+        return;
+      }
+      if (document.visibilityState === "hidden") {
+        oauthSawHiddenRef.current = true;
+      } else if (document.visibilityState === "visible" && oauthSawHiddenRef.current) {
+        resetOAuthState();
+      }
+    };
+
+    window.addEventListener("pageshow", handlePageShow);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.removeEventListener("pageshow", handlePageShow);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [resetOAuthState]);
 
   useEffect(() => {
     if (auth?.isRecovery) {
@@ -131,6 +178,7 @@ export default function Auth() {
   const enterVerificationView = useCallback((email, reason = "signup") => {
     otpEpochRef.current += 1;
     resendInFlightRef.current = null;
+    resetOAuthState();
     clearCooldownTimer();
     setPendingVerificationEmail(email);
     setVerificationReason(reason);
@@ -139,7 +187,7 @@ export default function Auth() {
     setIsResending(false);
     setResendCooldown(0);
     setErrors({});
-  }, [clearCooldownTimer]);
+  }, [clearCooldownTimer, resetOAuthState]);
 
   const exitVerificationView = useCallback(() => {
     otpEpochRef.current += 1;
@@ -190,6 +238,7 @@ export default function Auth() {
 
     const reqId = ++requestSeqRef.current;
     submitInFlightRef.current = reqId;
+    resetOAuthState();
     setIsLoading(true);
     setErrors({});
     try {
@@ -267,6 +316,7 @@ export default function Auth() {
     const epoch = otpEpochRef.current;
     const reqId = ++requestSeqRef.current;
     submitInFlightRef.current = reqId;
+    resetOAuthState();
     setIsLoading(true);
     setErrors({});
     setOtpNotice("");
@@ -364,15 +414,55 @@ export default function Auth() {
   };
 
   const handleSocialAuth = async (provider) => {
-    setIsLoading(true);
+    if (oauthInFlightRef.current !== null || submitInFlightRef.current !== null) return;
+
+    const reqId = ++requestSeqRef.current;
+    oauthInFlightRef.current = reqId;
+    oauthRedirectPendingRef.current = false;
+    oauthSawHiddenRef.current = false;
+    setOauthProvider(provider);
+    setErrors({});
+
     try {
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider, options: { redirectTo: `${window.location.origin}/dashboard` },
+      const { data, error } = await supabase.auth.signInWithOAuth({
+        provider,
+        options: { redirectTo: `${window.location.origin}/dashboard` },
       });
-      if (error) throw error;
+
+      if (!mountedRef.current || oauthInFlightRef.current !== reqId) return;
+
+      if (error) {
+        resetOAuthState();
+        setErrors({ general: formatAuthError(error, isSignUp ? "signup" : "signin") });
+        return;
+      }
+
+      const rawUrl = typeof data?.url === "string" ? data.url.trim() : "";
+      let hasUsableUrl = false;
+      if (rawUrl) {
+        try {
+          const parsed = new URL(rawUrl);
+          hasUsableUrl = parsed.protocol === "https:" || parsed.protocol === "http:";
+        } catch {
+          hasUsableUrl = false;
+        }
+      }
+
+      if (!hasUsableUrl) {
+        resetOAuthState();
+        setErrors({
+          general: "Unable to start sign-in with this provider right now. Please try again.",
+        });
+        return;
+      }
+
+      // Keep loading & guard active while the browser navigates away; recovered via
+      // pageshow (bfcache), visibilitychange (hidden -> visible), or mode switch.
+      oauthRedirectPendingRef.current = true;
     } catch (err) {
-      setErrors({ general: `${provider} sign-in failed: ${err.message}` });
-      setIsLoading(false);
+      if (!mountedRef.current || oauthInFlightRef.current !== reqId) return;
+      resetOAuthState();
+      setErrors({ general: formatAuthError(err, isSignUp ? "signup" : "signin") });
     }
   };
 
@@ -413,12 +503,14 @@ export default function Auth() {
   };
 
   const openForgotMode = () => {
+    resetOAuthState();
     setIsForgot(true);
     setResetSent(false);
     setErrors({});
   };
 
   const backToSignIn = () => {
+    resetOAuthState();
     setIsForgot(false);
     setResetSent(false);
     setIsSignUp(false);
@@ -426,6 +518,7 @@ export default function Auth() {
   };
 
   const switchMode = () => {
+    resetOAuthState();
     setIsSignUp(v => !v);
     setIsForgot(false);
     setResetSent(false);
@@ -657,6 +750,8 @@ export default function Auth() {
           <div className="auth-tabs">
             {["Sign In", "Sign Up"].map((label, idx) => (
               <button key={label}
+                type="button"
+                disabled={isLoading}
                 onClick={() => isSignUp !== (idx === 1) && switchMode()}
                 className={`auth-tab${isSignUp === (idx === 1) ? " auth-tab-active" : ""}`}>
                 {label}
@@ -679,13 +774,31 @@ export default function Auth() {
             {[
               { provider: "google", label: "Google", icon: GoogleIcon, color: "#ea4335" },
               { provider: "github", label: "GitHub", icon: Github, color: "#24292e" },
-            ].map(({ provider, label, icon: Icon, color }) => (
-              <button key={provider} onClick={() => handleSocialAuth(provider)}
-                disabled={isLoading} className="auth-social-btn">
-                <Icon size={16} color={color} />
-                <span>Continue with {label}</span>
-              </button>
-            ))}
+            ].map(({ provider, label, icon, color }) => {
+              const isProviderLoading = oauthProvider === provider;
+              return (
+                <button
+                  key={provider}
+                  type="button"
+                  onClick={() => handleSocialAuth(provider)}
+                  disabled={isLoading || oauthProvider !== null}
+                  aria-busy={isProviderLoading || undefined}
+                  className="auth-social-btn"
+                >
+                  {isProviderLoading ? (
+                    <>
+                      <div className="auth-spinner auth-spinner-dark" aria-hidden="true" />
+                      <span>Redirecting to {label}…</span>
+                    </>
+                  ) : (
+                    <>
+                      {React.createElement(icon, { size: 16, color, "aria-hidden": "true" })}
+                      <span>Continue with {label}</span>
+                    </>
+                  )}
+                </button>
+              );
+            })}
           </div>
 
           {/* Divider */}
@@ -775,7 +888,7 @@ export default function Auth() {
           {/* Toggle */}
           <p className="auth-toggle-text">
             {isSignUp ? "Already have an account? " : "Don't have an account? "}
-            <button onClick={switchMode} disabled={isLoading} className="auth-toggle-link">
+            <button type="button" onClick={switchMode} disabled={isLoading} className="auth-toggle-link">
               {isSignUp ? "Sign in" : "Sign up — it's free"}
             </button>
           </p>
@@ -887,6 +1000,7 @@ const CSS = `
   .auth-submit-btn:disabled { opacity: 0.6; cursor: not-allowed; }
 
   .auth-spinner { width: 15px; height: 15px; border: 2px solid rgba(255,255,255,0.3); border-top-color: #fff; border-radius: 50%; animation: spin 0.7s linear infinite; flex-shrink: 0; }
+  .auth-spinner-dark { border-color: rgba(28,10,0,0.18); border-top-color: #c2410c; }
 
   .auth-toggle-text { margin-top: 20px; text-align: center; font-size: 13.5px; color: #78716c; }
   .auth-toggle-link { background: none; border: none; cursor: pointer; color: #f97316; font-weight: 700; font-size: 13.5px; padding: 0; font-family: inherit; transition: color 0.2s; }
