@@ -1,13 +1,29 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   User, Mail, Lock, Eye, EyeOff, ArrowLeft,
-  Github, Sparkles,
-  ArrowRight, ShieldCheck,
+  Github,
+  ArrowRight, ShieldCheck, CheckCircle2,
 } from "lucide-react";
 import { supabase } from "../lib/supabaseClient.js";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
 import BrandLogo from "../components/navigation/BrandLogo.jsx";
+import {
+  formatAuthError,
+  isDuplicateAccountError,
+  isUnverifiedEmailError,
+} from "../lib/authErrors.js";
+
+const OTP_LENGTH = 6;
+const RESEND_COOLDOWN_SECONDS = 60;
+
+function normalizeEmail(value) {
+  return String(value || "").trim().toLowerCase();
+}
+
+function normalizeName(value) {
+  return String(value || "").trim().replace(/\s+/g, " ");
+}
 
 
 const GoogleIcon = () => (
@@ -55,15 +71,92 @@ export default function Auth() {
   const [showConfirmPw, setShowConfirmPw] = useState(false);
   const [formData, setFormData] = useState({ name: "", email: "", password: "", confirmPassword: "" });
   const [errors, setErrors] = useState({});
-  const [signUpSuccess, setSignUpSuccess] = useState(false);
+  const [pendingVerificationEmail, setPendingVerificationEmail] = useState("");
+  const [verificationReason, setVerificationReason] = useState("signup"); // "signup" | "unverified"
+  const [otpCode, setOtpCode] = useState("");
+  const [otpNotice, setOtpNotice] = useState("");
+  const [isResending, setIsResending] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const mountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
+  const otpEpochRef = useRef(0);
+  const submitInFlightRef = useRef(null);
+  const resendInFlightRef = useRef(null);
+  const cooldownTimerRef = useRef(null);
   const navigate = useNavigate();
   const auth = useAuth();
+
+  const clearCooldownTimer = useCallback(() => {
+    if (cooldownTimerRef.current !== null) {
+      clearInterval(cooldownTimerRef.current);
+      cooldownTimerRef.current = null;
+    }
+  }, []);
+
+  const startResendCooldown = useCallback((epoch) => {
+    clearCooldownTimer();
+    setResendCooldown(RESEND_COOLDOWN_SECONDS);
+    cooldownTimerRef.current = setInterval(() => {
+      if (!mountedRef.current || epoch !== otpEpochRef.current) {
+        clearCooldownTimer();
+        return;
+      }
+      setResendCooldown((prev) => {
+        if (prev <= 1) {
+          clearCooldownTimer();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+  }, [clearCooldownTimer]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      otpEpochRef.current += 1;
+      submitInFlightRef.current = null;
+      resendInFlightRef.current = null;
+      clearCooldownTimer();
+    };
+  }, [clearCooldownTimer]);
 
   useEffect(() => {
     if (auth?.isRecovery) {
       navigate("/reset-password", { replace: true });
     }
   }, [auth?.isRecovery, navigate]);
+
+  const enterVerificationView = useCallback((email, reason = "signup") => {
+    otpEpochRef.current += 1;
+    resendInFlightRef.current = null;
+    clearCooldownTimer();
+    setPendingVerificationEmail(email);
+    setVerificationReason(reason);
+    setOtpCode("");
+    setOtpNotice("");
+    setIsResending(false);
+    setResendCooldown(0);
+    setErrors({});
+  }, [clearCooldownTimer]);
+
+  const exitVerificationView = useCallback(() => {
+    otpEpochRef.current += 1;
+    submitInFlightRef.current = null;
+    resendInFlightRef.current = null;
+    clearCooldownTimer();
+    setIsLoading(false);
+    setIsResending(false);
+    setPendingVerificationEmail("");
+    setVerificationReason("signup");
+    setOtpCode("");
+    setOtpNotice("");
+    setResendCooldown(0);
+    setIsSignUp(false);
+    setIsForgot(false);
+    setErrors({});
+  }, [clearCooldownTimer]);
 
   const update = (field, value) => {
     setFormData(prev => ({ ...prev, [field]: value }));
@@ -72,12 +165,14 @@ export default function Auth() {
 
   const validate = () => {
     const e = {};
-    if (!formData.email) e.email = "Email is required";
-    else if (!/\S+@\S+\.\S+/.test(formData.email)) e.email = "Enter a valid email";
+    const trimmedEmail = normalizeEmail(formData.email);
+    const trimmedName = normalizeName(formData.name);
+    if (!trimmedEmail) e.email = "Email is required";
+    else if (!/\S+@\S+\.\S+/.test(trimmedEmail)) e.email = "Enter a valid email";
     if (!formData.password) e.password = "Password is required";
     else if (formData.password.length < 6) e.password = "At least 6 characters";
     if (isSignUp) {
-      if (!formData.name) e.name = "Name is required";
+      if (!trimmedName) e.name = "Name is required";
       if (!formData.confirmPassword) e.confirmPassword = "Please confirm your password";
       else if (formData.password !== formData.confirmPassword) e.confirmPassword = "Passwords don't match";
     }
@@ -87,26 +182,185 @@ export default function Auth() {
 
   const handleSubmit = async (evt) => {
     evt.preventDefault();
+    if (submitInFlightRef.current !== null) return;
     if (!validate()) return;
+
+    const normalizedEmail = normalizeEmail(formData.email);
+    const normalizedName = normalizeName(formData.name);
+
+    const reqId = ++requestSeqRef.current;
+    submitInFlightRef.current = reqId;
     setIsLoading(true);
+    setErrors({});
     try {
       let data, error;
       if (isSignUp) {
         ({ data, error } = await supabase.auth.signUp({
-          email: formData.email, password: formData.password,
-          options: { data: { name: formData.name } },
+          email: normalizedEmail,
+          password: formData.password,
+          options: { data: { name: normalizedName, full_name: normalizedName } },
         }));
       } else {
         ({ data, error } = await supabase.auth.signInWithPassword({
-          email: formData.email, password: formData.password,
+          email: normalizedEmail,
+          password: formData.password,
         }));
       }
-      if (error) throw error;
-      if (isSignUp) { data.session ? navigate("/dashboard") : setSignUpSuccess(true); }
-      else { if (data.session) navigate("/dashboard"); }
+
+      if (!mountedRef.current) return;
+
+      if (error) {
+        if (isSignUp && isDuplicateAccountError(error)) {
+          enterVerificationView(normalizedEmail, "signup");
+          return;
+        }
+        if (!isSignUp && isUnverifiedEmailError(error)) {
+          enterVerificationView(normalizedEmail, "unverified");
+          return;
+        }
+        setErrors({ general: formatAuthError(error, isSignUp ? "signup" : "signin") });
+        return;
+      }
+
+      if (isSignUp) {
+        if (data?.session) {
+          navigate("/dashboard");
+        } else {
+          // Neutral transition for both new unconfirmed accounts and duplicate-email
+          // responses (`identities: []`) so account existence is never disclosed.
+          enterVerificationView(normalizedEmail, "signup");
+        }
+      } else if (data?.session) {
+        navigate("/dashboard");
+      }
     } catch (err) {
-      setErrors({ general: err.message || "Something went wrong." });
-    } finally { setIsLoading(false); }
+      if (!mountedRef.current) return;
+      if (isSignUp && isDuplicateAccountError(err)) {
+        enterVerificationView(normalizedEmail, "signup");
+        return;
+      }
+      if (!isSignUp && isUnverifiedEmailError(err)) {
+        enterVerificationView(normalizedEmail, "unverified");
+        return;
+      }
+      setErrors({ general: formatAuthError(err, isSignUp ? "signup" : "signin") });
+    } finally {
+      if (submitInFlightRef.current === reqId) {
+        submitInFlightRef.current = null;
+        if (mountedRef.current) {
+          setIsLoading(false);
+        }
+      }
+    }
+  };
+
+  const handleVerifyOtp = async (evt) => {
+    evt.preventDefault();
+    if (submitInFlightRef.current !== null || !pendingVerificationEmail) return;
+
+    const cleanedToken = otpCode.replace(/\D/g, "").slice(0, OTP_LENGTH);
+    if (cleanedToken.length !== OTP_LENGTH) {
+      setErrors({ otp: "Enter the 6-digit verification code." });
+      return;
+    }
+
+    const epoch = otpEpochRef.current;
+    const reqId = ++requestSeqRef.current;
+    submitInFlightRef.current = reqId;
+    setIsLoading(true);
+    setErrors({});
+    setOtpNotice("");
+    try {
+      const { data, error } = await supabase.auth.verifyOtp({
+        email: pendingVerificationEmail,
+        token: cleanedToken,
+        type: "signup",
+      });
+      if (
+        !mountedRef.current ||
+        epoch !== otpEpochRef.current ||
+        submitInFlightRef.current !== reqId
+      ) {
+        return;
+      }
+      if (error) {
+        setErrors({ otp: formatAuthError(error, "otp") });
+        return;
+      }
+      if (data?.session) {
+        setOtpCode("");
+        clearCooldownTimer();
+        navigate("/dashboard");
+        return;
+      }
+      setErrors({
+        general: "Verification completed, but no active session was returned. Please sign in.",
+      });
+    } catch (err) {
+      if (
+        !mountedRef.current ||
+        epoch !== otpEpochRef.current ||
+        submitInFlightRef.current !== reqId
+      ) {
+        return;
+      }
+      setErrors({ otp: formatAuthError(err, "otp") });
+    } finally {
+      if (submitInFlightRef.current === reqId) {
+        submitInFlightRef.current = null;
+        if (mountedRef.current) {
+          setIsLoading(false);
+        }
+      }
+    }
+  };
+
+  const handleResendOtp = async () => {
+    if (resendInFlightRef.current !== null || resendCooldown > 0 || !pendingVerificationEmail) {
+      return;
+    }
+
+    const epoch = otpEpochRef.current;
+    const reqId = ++requestSeqRef.current;
+    resendInFlightRef.current = reqId;
+    setIsResending(true);
+    setErrors({});
+    setOtpNotice("");
+    try {
+      const { error } = await supabase.auth.resend({
+        type: "signup",
+        email: pendingVerificationEmail,
+      });
+      if (
+        !mountedRef.current ||
+        epoch !== otpEpochRef.current ||
+        resendInFlightRef.current !== reqId
+      ) {
+        return;
+      }
+      if (error) {
+        setErrors({ general: formatAuthError(error, "resend") });
+        return;
+      }
+      setOtpNotice("If this email can receive verification codes, a new 6-digit code has been sent.");
+      startResendCooldown(epoch);
+    } catch (err) {
+      if (
+        !mountedRef.current ||
+        epoch !== otpEpochRef.current ||
+        resendInFlightRef.current !== reqId
+      ) {
+        return;
+      }
+      setErrors({ general: formatAuthError(err, "resend") });
+    } finally {
+      if (resendInFlightRef.current === reqId) {
+        resendInFlightRef.current = null;
+        if (mountedRef.current) {
+          setIsResending(false);
+        }
+      }
+    }
   };
 
   const handleSocialAuth = async (provider) => {
@@ -124,24 +378,37 @@ export default function Auth() {
 
   const handleForgotSubmit = async (evt) => {
     evt.preventDefault();
+    if (submitInFlightRef.current !== null) return;
     const e = {};
-    const trimmedEmail = formData.email.trim();
+    const trimmedEmail = normalizeEmail(formData.email);
     if (!trimmedEmail) e.email = "Email is required";
     else if (!/\S+@\S+\.\S+/.test(trimmedEmail)) e.email = "Enter a valid email";
     setErrors(e);
     if (Object.keys(e).length > 0) return;
 
+    const reqId = ++requestSeqRef.current;
+    submitInFlightRef.current = reqId;
     setIsLoading(true);
     try {
       const { error } = await supabase.auth.resetPasswordForEmail(trimmedEmail, {
         redirectTo: `${window.location.origin}/reset-password`,
       });
-      if (error) throw error;
+      if (!mountedRef.current || submitInFlightRef.current !== reqId) return;
+      if (error) {
+        setErrors({ general: formatAuthError(error, "forgot") });
+        return;
+      }
       setResetSent(true);
     } catch (err) {
-      setErrors({ general: err.message || "Unable to send reset link. Please try again." });
+      if (!mountedRef.current || submitInFlightRef.current !== reqId) return;
+      setErrors({ general: formatAuthError(err, "forgot") });
     } finally {
-      setIsLoading(false);
+      if (submitInFlightRef.current === reqId) {
+        submitInFlightRef.current = null;
+        if (mountedRef.current) {
+          setIsLoading(false);
+        }
+      }
     }
   };
 
@@ -168,23 +435,137 @@ export default function Auth() {
 
   const inputCls = (hasErr) => `auth-input${hasErr ? " auth-input-err" : ""}`;
 
-  /* ── Success ── */
-  if (signUpSuccess) {
+  /* ── Email OTP Verification ── */
+  if (pendingVerificationEmail) {
+    const isUnverifiedPrompt = verificationReason === "unverified";
     return (
       <div className="auth-page">
         <style>{CSS}</style>
-        <div className="auth-success-card auth-card-enter">
-          <div className="auth-success-icon"><Sparkles size={28} color="#fff" /></div>
-          <span className="auth-success-badge">Account created ✓</span>
-          <h2 className="auth-success-title">Check your inbox!</h2>
-          <p className="auth-success-body">
-            We sent a confirmation link to{" "}
-            <strong style={{ color: "#f97316" }}>{formData.email}</strong>.
-            Click it to activate your account.
-          </p>
-          <button onClick={() => { setSignUpSuccess(false); setIsSignUp(false); }} className="auth-primary-btn">
-            Back to Sign In <ArrowRight size={16} />
+        <div className="auth-topbar">
+          <BrandLogo to="/" size="md" />
+          <button
+            type="button"
+            onClick={exitVerificationView}
+            disabled={isLoading || isResending}
+            className="auth-back-btn"
+          >
+            <ArrowLeft size={14} aria-hidden="true" /> Back to Sign In
           </button>
+        </div>
+
+        <div className="auth-form-area">
+          <div className="auth-form-card auth-card-enter">
+            <div className="auth-form-heading" style={{ textAlign: "center" }}>
+              <div className="auth-success-icon" style={{ width: 60, height: 60 }}>
+                <Mail size={24} color="#fff" aria-hidden="true" />
+              </div>
+              <span className="auth-success-badge">
+                {isUnverifiedPrompt ? "Email verification required" : "Verify your email"}
+              </span>
+              <h2 className="auth-form-title">Check your inbox</h2>
+              <p id="auth-otp-hint" className="auth-form-subtitle" style={{ lineHeight: 1.6 }}>
+                {isUnverifiedPrompt ? (
+                  <>
+                    Please verify your email address before signing in. Enter the 6-digit code
+                    sent to <strong style={{ color: "#c2410c" }}>{pendingVerificationEmail}</strong>,
+                    or request a new code below.
+                  </>
+                ) : (
+                  <>
+                    If an account can be created for{" "}
+                    <strong style={{ color: "#c2410c" }}>{pendingVerificationEmail}</strong>, we
+                    sent a 6-digit verification code. Enter it below to continue.
+                  </>
+                )}
+              </p>
+            </div>
+
+            {errors.general && (
+              <div role="alert" className="auth-error-banner">
+                <ShieldCheck size={14} aria-hidden="true" /> {errors.general}
+              </div>
+            )}
+
+            {otpNotice && (
+              <div role="status" aria-live="polite" className="auth-info-banner">
+                <CheckCircle2 size={14} aria-hidden="true" /> {otpNotice}
+              </div>
+            )}
+
+            <form onSubmit={handleVerifyOtp} className="auth-form" noValidate>
+              <div className="auth-field">
+                <label htmlFor="auth-otp-input" className="auth-label">
+                  6-digit verification code
+                </label>
+                <input
+                  id="auth-otp-input"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={OTP_LENGTH}
+                  placeholder="000000"
+                  value={otpCode}
+                  onChange={(e) => {
+                    const digitsOnly = e.target.value.replace(/\D/g, "").slice(0, OTP_LENGTH);
+                    setOtpCode(digitsOnly);
+                    if (errors.otp) setErrors((prev) => ({ ...prev, otp: "" }));
+                  }}
+                  disabled={isLoading}
+                  aria-invalid={errors.otp ? "true" : undefined}
+                  aria-describedby={errors.otp ? "auth-otp-hint auth-otp-error" : "auth-otp-hint"}
+                  className={`auth-otp-input${errors.otp ? " auth-input-err" : ""}`}
+                />
+                {errors.otp && (
+                  <p id="auth-otp-error" role="alert" className="auth-field-error">
+                    {errors.otp}
+                  </p>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                disabled={isLoading}
+                className="auth-submit-btn"
+              >
+                {isLoading ? (
+                  <><div className="auth-spinner" aria-hidden="true" />Verifying code…</>
+                ) : (
+                  <>Verify email<ArrowRight size={16} aria-hidden="true" /></>
+                )}
+              </button>
+            </form>
+
+            <div className="auth-resend-wrap">
+              <button
+                type="button"
+                onClick={handleResendOtp}
+                disabled={isResending || resendCooldown > 0 || isLoading}
+                className="auth-secondary-btn"
+              >
+                {isResending
+                  ? "Sending code…"
+                  : resendCooldown > 0
+                    ? `Resend code in ${resendCooldown}s`
+                    : "Resend verification code"}
+              </button>
+              <span className="sr-only" role="status" aria-live="polite">
+                {resendCooldown > 0
+                  ? `You can resend a verification code in ${resendCooldown} seconds.`
+                  : ""}
+              </span>
+            </div>
+
+            <p className="auth-toggle-text">
+              <button
+                type="button"
+                onClick={exitVerificationView}
+                disabled={isLoading || isResending}
+                className="auth-toggle-link"
+              >
+                Back to Sign In
+              </button>
+            </p>
+          </div>
         </div>
       </div>
     );
@@ -229,8 +610,8 @@ export default function Auth() {
                 </div>
 
                 {errors.general && (
-                  <div className="auth-error-banner">
-                    <ShieldCheck size={14} /> {errors.general}
+                  <div role="alert" className="auth-error-banner">
+                    <ShieldCheck size={14} aria-hidden="true" /> {errors.general}
                   </div>
                 )}
 
@@ -316,8 +697,8 @@ export default function Auth() {
 
           {/* Error banner */}
           {errors.general && (
-            <div className="auth-error-banner">
-              <ShieldCheck size={14} /> {errors.general}
+            <div role="alert" className="auth-error-banner">
+              <ShieldCheck size={14} aria-hidden="true" /> {errors.general}
             </div>
           )}
 
@@ -522,4 +903,24 @@ const CSS = `
   .auth-success-body { color: #78716c; font-size: 14px; line-height: 1.7; margin: 0 0 28px; }
   .auth-primary-btn { display: inline-flex; align-items: center; gap: 8px; padding: 12px 24px; background: linear-gradient(135deg,#f97316,#dc2626); border: none; border-radius: 12px; color: #fff; font-size: 14px; font-weight: 700; cursor: pointer; box-shadow: 0 4px 16px rgba(249,115,22,0.35); font-family: inherit; margin: 0 auto; transition: transform 0.2s; }
   .auth-primary-btn:hover { transform: translateY(-1px); }
+
+  .auth-info-banner { display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 10px; font-size: 13px; color: #15803d; font-weight: 500; margin-bottom: 16px; }
+  .auth-otp-input {
+    width: 100%; padding: 13px 16px; text-align: center;
+    background: #fff; border: 1.5px solid #e7e4df; border-radius: 12px;
+    font-size: 24px; font-weight: 700; letter-spacing: 0.45em; color: #1c0a00;
+    outline: none; font-family: var(--font-mono, ui-monospace, monospace);
+    transition: border-color 0.18s, box-shadow 0.18s;
+  }
+  .auth-otp-input:focus { border-color: #c2410c; box-shadow: 0 0 0 3px rgba(194,65,12,0.14); }
+  .auth-otp-input:disabled { opacity: 0.6; cursor: not-allowed; background: #f9f7f5; }
+  .auth-resend-wrap { margin-top: 14px; }
+  .auth-secondary-btn {
+    width: 100%; padding: 11px 16px; background: #fff;
+    border: 1.5px solid #e7e4df; border-radius: 12px;
+    font-size: 13.5px; font-weight: 600; color: #44403c;
+    cursor: pointer; font-family: inherit; transition: all 0.18s;
+  }
+  .auth-secondary-btn:hover:not(:disabled) { background: #f9f7f5; border-color: #d0cbc4; }
+  .auth-secondary-btn:disabled { opacity: 0.55; cursor: not-allowed; }
 `;

@@ -154,8 +154,11 @@ describe("Auth.jsx — branding, forgot password, and auth regressions", () => {
     fireEvent.click(screen.getByRole("button", { name: /send reset link/i }));
 
     await waitFor(() => {
-      expect(screen.getByText("Too many requests")).toBeTruthy();
+      expect(
+        screen.getByText("Unable to send a password reset link right now. Please try again.")
+      ).toBeTruthy();
     });
+    expect(screen.queryByText("Too many requests")).toBeNull();
   });
 
   it("preserves existing sign-in flow and navigates to dashboard on success", async () => {

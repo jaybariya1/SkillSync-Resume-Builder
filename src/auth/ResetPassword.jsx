@@ -7,18 +7,21 @@ import {
 import { supabase } from "../lib/supabaseClient.js";
 import { useAuth } from "../context/AuthContext.jsx";
 import BrandLogo from "../components/navigation/BrandLogo.jsx";
+import { formatAuthError, formatRecoveryUrlError } from "../lib/authErrors.js";
 
 function parseRecoveryError() {
   if (typeof window === "undefined") return "";
   const hashParams = new URLSearchParams((window.location.hash || "").replace(/^#/, ""));
   const searchParams = new URLSearchParams(window.location.search || "");
-  const errDesc =
-    hashParams.get("error_description") ||
-    searchParams.get("error_description") ||
+  const errorCode =
+    hashParams.get("error_code") ||
+    searchParams.get("error_code") ||
+    "";
+  const error =
     hashParams.get("error") ||
     searchParams.get("error") ||
     "";
-  return errDesc ? errDesc.replace(/\+/g, " ") : "";
+  return formatRecoveryUrlError({ error, errorCode });
 }
 
 export default function ResetPassword() {
@@ -58,7 +61,7 @@ export default function ResetPassword() {
       clearRecovery?.();
       setUpdated(true);
     } catch (err) {
-      setErrors({ general: err.message || "Unable to update password. Please request a new reset link." });
+      setErrors({ general: formatAuthError(err, "reset") });
     } finally {
       setIsSubmitting(false);
     }
@@ -140,8 +143,8 @@ export default function ResetPassword() {
               </div>
 
               {errors.general && (
-                <div className="flex items-center gap-2 px-3.5 py-2.5 bg-red-50 border border-red-200 rounded-xl text-xs font-medium text-red-600 mb-4">
-                  <ShieldCheck size={14} className="flex-shrink-0" />
+                <div role="alert" className="flex items-center gap-2 px-3.5 py-2.5 bg-red-50 border border-red-200 rounded-xl text-xs font-medium text-red-600 mb-4">
+                  <ShieldCheck size={14} className="flex-shrink-0" aria-hidden="true" />
                   <span>{errors.general}</span>
                 </div>
               )}
