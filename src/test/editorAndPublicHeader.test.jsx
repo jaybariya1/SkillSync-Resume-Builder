@@ -372,6 +372,227 @@ describe("ResumeEditor — AccountMenu integration & toolbar preservation", () =
     fireEvent.click(screen.getByRole("button", { name: /^customize$/i }));
     expect(screen.getByText(/template & colors/i)).toBeTruthy();
   }, 15000);
+
+  it("provides responsive header semantics, accessible view switcher aria-pressed states, and labeled resume title editing", () => {
+    let latestData = null;
+
+    const { container } = render(
+      <ToastProvider>
+        <MemoryRouter initialEntries={["/resume/new"]}>
+          <Routes>
+            <Route
+              path="/resume/new"
+              element={
+                <EditorHarness
+                  mode="create"
+                  onDataChange={(next) => {
+                    latestData = next;
+                  }}
+                />
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
+    );
+
+    // 1. Header uses responsive flex layout without rigid min-w-screen overflow traps and keeps all controls accessible
+    const header = container.querySelector('header[data-slot="resume-editor-header"]');
+    expect(header).toBeTruthy();
+    expect(header.className).not.toContain("min-w-screen");
+    expect(within(header).getByRole("button", { name: /download resume/i })).toBeTruthy();
+    expect(within(header).getByRole("button", { name: /ada lovelace/i })).toBeTruthy();
+
+    // 2. View switcher exposes role="group", explicit type="button", and accurate aria-pressed states
+    const viewGroup = within(header).getByRole("group", { name: /editor view/i });
+    const editBtn = within(viewGroup).getByRole("button", { name: /^edit$/i });
+    const customizeBtn = within(viewGroup).getByRole("button", { name: /^customize$/i });
+    const previewBtn = within(viewGroup).getByRole("button", { name: /^preview$/i });
+
+    for (const btn of [editBtn, customizeBtn, previewBtn]) {
+      expect(btn.getAttribute("type")).toBe("button");
+      expect(btn.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+    }
+
+    expect(editBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(customizeBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(previewBtn.getAttribute("aria-pressed")).toBe("false");
+
+    fireEvent.click(customizeBtn);
+    expect(editBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(customizeBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(previewBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByText(/template & colors/i)).toBeTruthy();
+
+    fireEvent.click(previewBtn);
+    expect(customizeBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(previewBtn.getAttribute("aria-pressed")).toBe("true");
+
+    fireEvent.click(editBtn);
+    expect(editBtn.getAttribute("aria-pressed")).toBe("true");
+
+    // 3. Resume title edit button & input have persistent accessible names, explicit type="button", and keyboard exit
+    const titleBtn = within(header).getByRole("button", { name: /edit resume title: staff resume/i });
+    expect(titleBtn.getAttribute("type")).toBe("button");
+    expect(titleBtn.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+
+    fireEvent.click(titleBtn);
+    const titleInput = screen.getByLabelText(/^resume title$/i);
+    expect(titleInput.value).toBe("Staff Resume");
+
+    fireEvent.change(titleInput, { target: { value: "Principal Architect CV" } });
+    expect(latestData?.title).toBe("Principal Architect CV");
+
+    fireEvent.keyDown(titleInput, { key: "Enter" });
+    expect(screen.queryByLabelText(/^resume title$/i)).toBeNull();
+    expect(
+      within(header).getByRole("button", { name: /edit resume title: principal architect cv/i })
+    ).toBeTruthy();
+
+    // Re-open and close with Escape cleanly
+    fireEvent.click(
+      within(header).getByRole("button", { name: /edit resume title: principal architect cv/i })
+    );
+    const reopenedInput = screen.getByLabelText(/^resume title$/i);
+    fireEvent.keyDown(reopenedInput, { key: "Escape" });
+    expect(screen.queryByLabelText(/^resume title$/i)).toBeNull();
+  });
+
+  it("provides accessible create-mode wizard progress indicators with aria-current='step', clean nav positioning, and working Back/Next/Export navigation", () => {
+    const { container } = render(
+      <ToastProvider>
+        <MemoryRouter initialEntries={["/resume/new"]}>
+          <Routes>
+            <Route path="/resume/new" element={<EditorHarness mode="create" />} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
+    );
+
+    const stepNav = screen.getByRole("navigation", { name: /resume creation steps/i });
+    const stepButtons = within(stepNav).getAllByRole("button");
+    expect(stepButtons).toHaveLength(7);
+
+    // Every step indicator is a semantic button with a step-identifying accessible label
+    expect(stepButtons[0].getAttribute("type")).toBe("button");
+    expect(stepButtons[0].getAttribute("aria-label")).toBe("Step 1 of 7: Personal Info");
+    expect(stepButtons[0].getAttribute("aria-current")).toBe("step");
+    for (let i = 1; i < stepButtons.length; i += 1) {
+      expect(stepButtons[i].getAttribute("type")).toBe("button");
+      expect(stepButtons[i].getAttribute("aria-current")).toBeNull();
+    }
+
+    // Wizard navigation bar does not use conflicting fixed+sticky positioning
+    const wizardNav = container.querySelector('[data-slot="wizard-nav"]');
+    expect(wizardNav).toBeTruthy();
+    expect(wizardNav.className).not.toContain("fixed");
+
+    const backBtn = within(wizardNav).getByRole("button", { name: /^back$/i });
+    const nextBtn = within(wizardNav).getByRole("button", { name: /^next$/i });
+    expect(backBtn.getAttribute("type")).toBe("button");
+    expect(nextBtn.getAttribute("type")).toBe("button");
+    expect(backBtn.disabled).toBe(true);
+    expect(within(wizardNav).getByText("1 / 7")).toBeTruthy();
+
+    // Next advances to Step 2 and updates aria-current="step"
+    fireEvent.click(nextBtn);
+    expect(stepButtons[0].getAttribute("aria-current")).toBeNull();
+    expect(stepButtons[1].getAttribute("aria-current")).toBe("step");
+    expect(backBtn.disabled).toBe(false);
+    expect(within(wizardNav).getByText("2 / 7")).toBeTruthy();
+
+    // Clicking a step indicator jumps directly to that step (Step 7: Additional Sections)
+    const lastStepBtn = within(stepNav).getByRole("button", {
+      name: /step 7 of 7: additional sections/i,
+    });
+    fireEvent.click(lastStepBtn);
+    expect(lastStepBtn.getAttribute("aria-current")).toBe("step");
+    expect(within(wizardNav).getByText("7 / 7")).toBeTruthy();
+
+    // Final step displays Download PDF button wired to handleExport("pdf")
+    const downloadPdfBtn = within(wizardNav).getByRole("button", { name: /download pdf/i });
+    expect(downloadPdfBtn.getAttribute("type")).toBe("button");
+    fireEvent.click(downloadPdfBtn);
+    expect(mockExportState.handleExport).toHaveBeenCalledWith("pdf");
+
+    // Back moves to Step 6
+    fireEvent.click(backBtn);
+    expect(stepButtons[5].getAttribute("aria-current")).toBe("step");
+    expect(within(wizardNav).getByText("6 / 7")).toBeTruthy();
+  });
+
+  it("restores focus in SectionTitleEditor after Enter and Escape dismissal without hijacking normal blur focus", () => {
+    let latestData = null;
+
+    render(
+      <ToastProvider>
+        <MemoryRouter initialEntries={["/resume/res-1"]}>
+          <Routes>
+            <Route
+              path="/resume/:id"
+              element={
+                <EditorHarness
+                  mode="edit"
+                  initialId="res-1"
+                  onDataChange={(next) => {
+                    latestData = next;
+                  }}
+                />
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
+    );
+
+    // 1. Escape cancels editing and restores focus to the Edit button
+    const editBtn = screen.getByRole("button", { name: /edit professional summary section title/i });
+    fireEvent.click(editBtn);
+    const escapeInput = screen.getByLabelText(/edit professional summary section title/i);
+    escapeInput.focus();
+    fireEvent.change(escapeInput, { target: { value: "Unsaved Draft" } });
+    fireEvent.keyDown(escapeInput, { key: "Escape" });
+
+    expect(
+      screen.queryByRole("textbox", { name: /edit professional summary section title/i })
+    ).toBeNull();
+    const editBtnAfterEscape = screen.getByRole("button", {
+      name: /edit professional summary section title/i,
+    });
+    expect(document.activeElement).toBe(editBtnAfterEscape);
+    expect(latestData?.sectionTitles?.[1]).toBeUndefined();
+
+    // 2. Enter commits the new title and restores focus to the Reset button
+    fireEvent.click(editBtnAfterEscape);
+    const enterInput = screen.getByLabelText(/edit professional summary section title/i);
+    enterInput.focus();
+    fireEvent.change(enterInput, { target: { value: "Executive Profile" } });
+    fireEvent.keyDown(enterInput, { key: "Enter" });
+
+    expect(latestData?.sectionTitles?.[1]).toBe("Executive Profile");
+    const resetBtn = screen.getByRole("button", {
+      name: /reset executive profile section title to professional summary/i,
+    });
+    expect(document.activeElement).toBe(resetBtn);
+
+    // Reset still works cleanly
+    fireEvent.click(resetBtn);
+    expect(latestData?.sectionTitles?.[1]).toBeUndefined();
+
+    // 3. Normal blur commits the draft without stealing focus from the user's new target
+    const editExpBtn = screen.getByRole("button", { name: /edit experience section title/i });
+    fireEvent.click(editExpBtn);
+    const blurInput = screen.getByLabelText(/edit experience section title/i);
+    blurInput.focus();
+    fireEvent.change(blurInput, { target: { value: "Work History" } });
+
+    const customizeBtn = screen.getByRole("button", { name: /^customize$/i });
+    customizeBtn.focus();
+    fireEvent.blur(blurInput);
+
+    expect(latestData?.sectionTitles?.[2]).toBe("Work History");
+    expect(document.activeElement).toBe(customizeBtn);
+  });
 });
 
 // ─── 2. Landing Header Hardening ──────────────────────────────────────────────

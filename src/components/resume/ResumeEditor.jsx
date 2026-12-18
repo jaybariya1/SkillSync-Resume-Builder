@@ -137,6 +137,8 @@ function SectionTitleEditor({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(title);
   const inputRef = useRef(null);
+  const actionButtonRef = useRef(null);
+  const shouldRestoreFocusRef = useRef(false);
   const isModified = title !== defaultTitle;
 
   useEffect(() => {
@@ -149,9 +151,19 @@ function SectionTitleEditor({
     return () => clearTimeout(timer);
   }, [editing]);
 
-  const commit = () => {
+  useEffect(() => {
+    if (!editing && shouldRestoreFocusRef.current) {
+      shouldRestoreFocusRef.current = false;
+      actionButtonRef.current?.focus();
+    }
+  }, [editing]);
+
+  const commit = (restoreFocus = false) => {
     const t = draft.trim();
     if (t) onCommit(t);
+    if (restoreFocus) {
+      shouldRestoreFocusRef.current = true;
+    }
     setEditing(false);
   };
 
@@ -170,10 +182,17 @@ function SectionTitleEditor({
             aria-label={`Edit ${defaultTitle} section title`}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            onBlur={commit}
+            onBlur={() => commit(false)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") commit();
-              if (e.key === "Escape") setEditing(false);
+              if (e.key === "Enter") {
+                e.preventDefault();
+                commit(true);
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                shouldRestoreFocusRef.current = true;
+                setEditing(false);
+              }
             }}
             style={{ width: `min(max(${Math.max(7, draft.length)}ch, 7ch),30ch)` }}
             className="border-b-2 border-primary/50 text-lg outline-none focus:border-primary selection:bg-primary-soft font-semibold bg-transparent"
@@ -184,6 +203,7 @@ function SectionTitleEditor({
           <span className="font-semibold truncate text-lg pb-0.5">{title}</span>
           {!isModified && (
             <button
+              ref={actionButtonRef}
               type="button"
               onClick={() => setEditing(true)}
               title="Edit section title"
@@ -195,6 +215,7 @@ function SectionTitleEditor({
           )}
           {isModified && (
             <button
+              ref={actionButtonRef}
               type="button"
               onClick={onReset}
               title="Reset to default title"
@@ -733,17 +754,24 @@ export default function ResumeEditor({ mode }) {
       <ScrollContext.Provider
         value={{ startAutoScroll, updatePointer, stopAutoScroll }}
       >
-        <div className="min-h-screen flex flex-col bg-gradient-to-br from-orange-50 to-red-50 overflow-hidden">
+        <div className="h-screen w-full max-w-full flex flex-col bg-gradient-to-br from-orange-50 to-red-50 overflow-hidden">
           {/* ── HEADER ────────────────────────────────────────────────────── */}
-          <header className="fixed min-w-screen top-0 z-50 h-14 bg-white border-b border-[#fde3c8] flex items-center px-4 gap-4">
+          <header
+            data-slot="resume-editor-header"
+            className="sticky top-0 z-40 shrink-0 w-full max-w-full bg-card border-b border-border flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 lg:gap-4 px-3 sm:px-4 py-2 lg:py-0 lg:h-14"
+          >
             {/* LEFT: resume title */}
-            <div className="flex items-center gap-2 min-w-0 w-[260px] shrink-0">
-              <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-orange-500 to-red-500 flex items-center justify-center flex-shrink-0">
-                <FileText size={14} className="text-white" />
+            <div className="flex items-center gap-2 min-w-0 flex-1 lg:flex-none lg:w-[260px]">
+              <div
+                aria-hidden="true"
+                className="w-7 h-7 rounded-lg bg-primary text-primary-foreground flex items-center justify-center flex-shrink-0"
+              >
+                <FileText size={14} aria-hidden="true" />
               </div>
               {editingTitle ? (
                 <input
                   ref={titleInputRef}
+                  aria-label="Resume title"
                   value={resumeData.title || ""}
                   onChange={(e) =>
                     setResumeData((prev) => ({
@@ -757,19 +785,23 @@ export default function ResumeEditor({ mode }) {
                       setEditingTitle(false);
                   }}
                   placeholder="Untitled Resume"
-                  className="flex-1 min-w-0 text-lg font-semibold outline-none border-b-2 border-[#fdba74] focus:border-[#f97316] selection:bg-orange-100 transition-all"
+                  className="flex-1 min-w-0 text-base sm:text-lg font-semibold text-foreground outline-none border-b-2 border-primary/50 focus:border-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:rounded-xs selection:bg-primary-soft bg-transparent transition-all"
                 />
               ) : (
                 <button
+                  type="button"
                   onClick={() => setEditingTitle(true)}
-                  className="flex items-center gap-1.5 group flex-1 min-w-0"
+                  aria-label={`Edit resume title: ${resumeData.title || "Untitled Resume"}`}
+                  title="Edit resume title"
+                  className="flex items-center gap-1.5 group flex-1 min-w-0 rounded-md px-1 -mx-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
                 >
-                  <span className="text-lg font-semibold pb-0.5 text-stone-800 truncate">
+                  <span className="text-base sm:text-lg font-semibold pb-0.5 text-foreground truncate">
                     {resumeData.title || "Untitled Resume"}
                   </span>
                   <Pencil
                     size={12}
-                    className="text-stone-400 group-hover:text-orange-500 flex-shrink-0 transition-colors"
+                    aria-hidden="true"
+                    className="text-muted-foreground group-hover:text-primary flex-shrink-0 transition-colors"
                   />
                 </button>
               )}
@@ -778,8 +810,8 @@ export default function ResumeEditor({ mode }) {
                 aria-live={saveStatus === "Typing..." ? "off" : "polite"}
                 aria-atomic="true"
                 data-save-status={saveStatus}
-                className={`text-[10px] font-medium flex-shrink-0 whitespace-nowrap ${
-                  saveStatus === "Error" ? "text-destructive" : "text-stone-400"
+                className={`text-[11px] font-medium flex-shrink-0 whitespace-nowrap ${
+                  saveStatus === "Error" ? "text-destructive" : "text-muted-foreground"
                 }`}
               >
                 {saveStatus === "Saving..."
@@ -790,32 +822,8 @@ export default function ResumeEditor({ mode }) {
               </span>
             </div>
 
-            {/* CENTER: view toggle */}
-            <div className="flex-1 flex justify-center">
-              <div className="flex bg-[#fff7ed] border border-[#fde3c8] rounded-lg p-1 gap-1">
-                {[
-                  { key: "edit", icon: Pencil, label: "Edit" },
-                  { key: "customize", icon: Sliders, label: "Customize" },
-                  { key: "preview", icon: Monitor, label: "Preview" },
-                ].map(({ key, icon: Icon, label }) => (
-                  <button
-                    key={key}
-                    onClick={() => setActiveView(key)}
-                    className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-semibold transition-all duration-150 ${
-                      activeView === key
-                        ? "bg-white text-[#9a3412] shadow-[0_1px_3px_rgba(234,88,12,0.12)]"
-                        : "text-[#78716c] hover:text-[#44403c]"
-                    }`}
-                  >
-                    <Icon size={13} />
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* RIGHT: export dropdown + user */}
-            <div className="flex items-center gap-2 w-[260px] flex-shrink-0 justify-end">
+            {/* RIGHT: export dropdown + user (stays on Row 1 on mobile, Row 1 right on desktop) */}
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 justify-end lg:order-3 lg:w-[260px]">
               {/* Export dropdown (Radix DropdownMenu) */}
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -824,7 +832,7 @@ export default function ResumeEditor({ mode }) {
                     variant="default"
                     data-slot="export-menu-trigger"
                     aria-label={exporting ? `Download resume (exporting ${exporting.toUpperCase()})` : "Download resume"}
-                    className="flex items-center gap-1.5 pr-3"
+                    className="flex items-center gap-1.5 px-2.5 sm:px-3.5 text-xs sm:text-sm"
                   >
                     {exporting ? (
                       <svg
@@ -884,11 +892,44 @@ export default function ResumeEditor({ mode }) {
               </DropdownMenu>
               <AccountMenu showName signOutRedirect="/auth" />
             </div>
+
+            {/* CENTER: view toggle (wraps to full-width Row 2 on mobile, centered on lg+) */}
+            <div className="order-3 lg:order-2 w-full lg:w-auto lg:flex-1 flex justify-center">
+              <div
+                role="group"
+                aria-label="Editor view"
+                className="flex w-full sm:w-auto bg-primary-soft border border-border rounded-lg p-1 gap-1"
+              >
+                {[
+                  { key: "edit", icon: Pencil, label: "Edit" },
+                  { key: "customize", icon: Sliders, label: "Customize" },
+                  { key: "preview", icon: Monitor, label: "Preview" },
+                ].map(({ key, icon, label }) => {
+                  const isSelected = activeView === key;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      aria-pressed={isSelected}
+                      onClick={() => setActiveView(key)}
+                      className={`flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-semibold transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${
+                        isSelected
+                          ? "bg-card text-primary-soft-foreground shadow-xs"
+                          : "text-foreground-secondary hover:text-foreground"
+                      }`}
+                    >
+                      {React.createElement(icon, { size: 13, "aria-hidden": "true" })}
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </header>
           {/* ── END HEADER ─────────────────────────────────────────────── */}
 
           {/* ── BODY ──────────────────────────────────────────────────────── */}
-          <div className="flex-1 min-h-0 mt-14 w-full absolute grid grid-cols-1 lg:grid-cols-4 h-[calc(100vh-56px)]">
+          <div className="flex-1 min-h-0 w-full grid grid-cols-1 lg:grid-cols-4 overflow-hidden">
             {/* LEFT PANEL */}
             <div
               className={`lg:col-span-2 overflow-y-auto flex flex-col min-h-0 h-full ${activeView === "preview" ? "hidden" : ""}`}
@@ -909,7 +950,11 @@ export default function ResumeEditor({ mode }) {
               {activeView === "edit" && (
                 <div
                   ref={editScrollRef}
-                  className="flex-1 overflow-y-auto px-1 pt-1  space-y-3"
+                  className={
+                    isAllAtOnce
+                      ? "flex-1 overflow-y-auto px-1 pt-1 space-y-3"
+                      : "flex-1 min-h-0 flex flex-col px-1 pt-1 overflow-hidden"
+                  }
                   style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}
                 >
                   {isAllAtOnce && (
@@ -963,13 +1008,13 @@ export default function ResumeEditor({ mode }) {
 
                   {!isAllAtOnce && (
                     <>
-                      <Card className="relative border-orange-200 mb-1 rounded-md h-[calc(100vh-125px)] flex flex-col">
+                      <Card className="relative flex-1 min-h-0 border-border rounded-xl flex flex-col overflow-hidden">
                         <CardHeader className="flex-shrink-0 pb-3">
                           <CardTitle className="flex items-center gap-2 text-sm">
                             {(() => {
                               const Icon = wizardSteps[currentStep].icon;
                               return (
-                                <Icon className="w-4 h-4 text-orange-600 flex-shrink-0" />
+                                <Icon className="w-4 h-4 text-primary flex-shrink-0" aria-hidden="true" />
                               );
                             })()}
                             <SectionTitleEditor
@@ -990,25 +1035,40 @@ export default function ResumeEditor({ mode }) {
                             />
                           </CardTitle>
                           {/* Step progress dots */}
-                          <div className="flex gap-1.5 mt-2">
-                            {wizardSteps.map((s, i) => (
-                              <button
-                                key={s.id}
-                                onClick={() => setCurrentStep(i)}
-                                className={`h-1.5 rounded-full transition-all duration-200 ${
-                                  i === currentStep
-                                    ? "w-5 bg-orange-500"
-                                    : i < currentStep
-                                      ? "w-3 bg-orange-300"
-                                      : "w-3 bg-stone-200"
-                                }`}
-                                title={s.defaultTitle}
-                              />
-                            ))}
-                          </div>
+                          <nav
+                            aria-label="Resume creation steps"
+                            className="flex items-center gap-1.5 mt-2 flex-wrap"
+                          >
+                            {wizardSteps.map((s, i) => {
+                              const isCurrent = i === currentStep;
+                              const stepLabel = stepTitles[s.id] || s.defaultTitle;
+                              return (
+                                <button
+                                  key={s.id}
+                                  type="button"
+                                  onClick={() => setCurrentStep(i)}
+                                  aria-label={`Step ${i + 1} of ${wizardSteps.length}: ${stepLabel}`}
+                                  aria-current={isCurrent ? "step" : undefined}
+                                  title={stepLabel}
+                                  className="group inline-flex items-center justify-center py-2 px-0.5 rounded-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+                                >
+                                  <span
+                                    aria-hidden="true"
+                                    className={`block h-1.5 rounded-full transition-all duration-200 ${
+                                      isCurrent
+                                        ? "w-6 bg-primary"
+                                        : i < currentStep
+                                          ? "w-3.5 bg-primary/45 group-hover:bg-primary/70"
+                                          : "w-3.5 bg-border group-hover:bg-muted-foreground/50"
+                                    }`}
+                                  />
+                                </button>
+                              );
+                            })}
+                          </nav>
                         </CardHeader>
                         <CardContent
-                          className="flex-1 overflow-y-auto hide-scrollbar"
+                          className="flex-1 min-h-0 overflow-y-auto hide-scrollbar pb-4"
                           style={{
                             scrollbarWidth: "none",
                             msOverflowStyle: "none",
@@ -1019,8 +1079,12 @@ export default function ResumeEditor({ mode }) {
                       </Card>
 
                       {/* Wizard nav */}
-                      <div className="sticky bottom-0 fixed bg-white border-t border-gray-200 shadow-lg p-3 flex justify-between rounded-t-md">
+                      <div
+                        data-slot="wizard-nav"
+                        className="shrink-0 bg-card border-t border-border shadow-sm px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] flex items-center justify-between gap-2 rounded-t-lg mt-2"
+                      >
                         <Button
+                          type="button"
                           variant="outline"
                           onClick={() =>
                             setCurrentStep((p) => Math.max(0, p - 1))
@@ -1030,27 +1094,28 @@ export default function ResumeEditor({ mode }) {
                           Back
                         </Button>
                         <div className="flex items-center gap-2">
-                          <span className="text-xs text-stone-400">
+                          <span className="text-xs font-medium text-muted-foreground">
                             {currentStep + 1} / {wizardSteps.length}
                           </span>
                           {currentStep < wizardSteps.length - 1 ? (
                             <Button
+                              type="button"
                               onClick={() =>
                                 setCurrentStep((p) =>
                                   Math.min(wizardSteps.length - 1, p + 1),
                                 )
                               }
-                              className="bg-gradient-to-r from-orange-500 to-red-500 hover:from-orange-600 hover:to-red-600"
                             >
                               Next
                             </Button>
                           ) : (
                             <Button
+                              type="button"
                               onClick={() => handleExport("pdf")}
                               disabled={!!exporting}
-                              className="bg-gradient-to-r from-orange-500 to-red-500 hover:from-orange-600 hover:to-red-600"
                             >
-                              <Download className="w-4 h-4 mr-1" /> {exporting === "pdf" ? "Exporting…" : "Download PDF"}
+                              <Download className="w-4 h-4" aria-hidden="true" />{" "}
+                              {exporting === "pdf" ? "Exporting…" : "Download PDF"}
                             </Button>
                           )}
                         </div>

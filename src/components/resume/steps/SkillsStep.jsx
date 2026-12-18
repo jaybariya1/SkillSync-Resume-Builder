@@ -117,6 +117,7 @@ const SkillsStep = () => {
   const idSeqRef = useRef(0);
   const idPrefix = useId();
   const hideLevelId = `${idPrefix}-hide-skill-levels`;
+  const hideLevelLabelId = `${idPrefix}-hide-skill-levels-label`;
 
   const nextSkillId = () => `${Date.now()}-${++idSeqRef.current}`;
 
@@ -261,6 +262,7 @@ const SkillsStep = () => {
           type="button"
           role="switch"
           aria-checked={hideLevel}
+          aria-labelledby={hideLevelLabelId}
           onClick={() => setHideLevel((v) => !v)}
           className={`relative inline-flex h-5 w-10 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
             hideLevel ? "bg-primary" : "bg-muted-foreground/30"
@@ -273,7 +275,11 @@ const SkillsStep = () => {
             }`}
           />
         </button>
-        <Label htmlFor={hideLevelId} className="text-sm font-medium text-foreground cursor-pointer">
+        <Label
+          id={hideLevelLabelId}
+          htmlFor={hideLevelId}
+          className="text-sm font-medium text-foreground cursor-pointer"
+        >
           Hide skill levels
         </Label>
       </div>

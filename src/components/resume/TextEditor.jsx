@@ -86,6 +86,36 @@ function validateLinkUrl(rawValue) {
   return { valid: true, url: trimmed };
 }
 
+function cloneValidRange(editor, range) {
+  if (!editor || !range) return null;
+  if (
+    !editor.contains(range.commonAncestorContainer) ||
+    !editor.contains(range.startContainer) ||
+    !editor.contains(range.endContainer)
+  ) {
+    return null;
+  }
+  return range.cloneRange();
+}
+
+function captureSelectionRange(editor) {
+  if (typeof window === "undefined" || !editor) return null;
+  const selection = window.getSelection?.();
+  if (!selection || selection.rangeCount === 0) return null;
+  return cloneValidRange(editor, selection.getRangeAt(0));
+}
+
+function applySelectionRange(editor, range) {
+  if (typeof window === "undefined") return null;
+  const validRange = cloneValidRange(editor, range);
+  if (!validRange) return null;
+  const selection = window.getSelection?.();
+  if (!selection) return validRange;
+  selection.removeAllRanges();
+  selection.addRange(validRange);
+  return validRange;
+}
+
 function hardenEditorLinks(container) {
   if (!container) return;
   const anchors = container.querySelectorAll("a[href]");
@@ -110,6 +140,7 @@ function RichTextEditor({
   const linkBtnRef = useRef(null);
   const linkInputRef = useRef(null);
   const savedRangeRef = useRef(null);
+  const lastSelectionRangeRef = useRef(null);
   const isInitialized = useRef(false);
   const lastEmittedHtmlRef = useRef(sanitizeHtml(value || ""));
 
@@ -155,32 +186,38 @@ function RichTextEditor({
     }
   };
 
-  const formatText = (command) => {
-    if (!editorRef.current) return;
-    editorRef.current.focus();
-    safeExecCommand(command, null);
-    emitChangeIfNeeded();
-    updateActiveFormats();
-  };
-
-  const captureSelectionRange = () => {
-    if (typeof window === "undefined" || !editorRef.current) return null;
-    const selection = window.getSelection?.();
-    if (!selection || selection.rangeCount === 0) return null;
-    const range = selection.getRangeAt(0);
-    if (!editorRef.current.contains(range.commonAncestorContainer)) return null;
-    return range.cloneRange();
+  const syncSelectionRange = () => {
+    const current = captureSelectionRange(editorRef.current);
+    if (current) {
+      lastSelectionRangeRef.current = current;
+    }
   };
 
   const restoreSelectionRange = () => {
-    if (typeof window === "undefined" || !editorRef.current) return null;
-    const range = savedRangeRef.current;
-    if (!range || !editorRef.current.contains(range.commonAncestorContainer)) return null;
-    const selection = window.getSelection?.();
-    if (!selection) return range;
-    selection.removeAllRanges();
-    selection.addRange(range);
-    return range;
+    return applySelectionRange(editorRef.current, savedRangeRef.current);
+  };
+
+  const preserveEditorSelectionOnMouseDown = (event) => {
+    // Prevent mouse click on toolbar buttons from blurring contentEditable
+    // and collapsing the active text selection before onClick runs.
+    event.preventDefault();
+  };
+
+  const formatText = (command) => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    const liveRange = captureSelectionRange(editor);
+    const fallbackRange = liveRange ? null : cloneValidRange(editor, lastSelectionRangeRef.current);
+    if (document.activeElement !== editor) {
+      editor.focus();
+    }
+    if (fallbackRange) {
+      applySelectionRange(editor, fallbackRange);
+    }
+    safeExecCommand(command, null);
+    syncSelectionRange();
+    emitChangeIfNeeded();
+    updateActiveFormats();
   };
 
   const handleToggleLinkPanel = () => {
@@ -191,7 +228,9 @@ function RichTextEditor({
       savedRangeRef.current = null;
       return;
     }
-    savedRangeRef.current = captureSelectionRange();
+    const editor = editorRef.current;
+    savedRangeRef.current =
+      captureSelectionRange(editor) || cloneValidRange(editor, lastSelectionRangeRef.current);
     setLinkUrl("");
     setLinkError("");
     setLinkOpen(true);
@@ -253,10 +292,12 @@ function RichTextEditor({
     setLinkUrl("");
     setLinkError("");
     savedRangeRef.current = null;
+    lastSelectionRangeRef.current = null;
     editor.focus();
   };
 
   const handleInput = () => {
+    syncSelectionRange();
     emitChangeIfNeeded();
     updateActiveFormats();
   };
@@ -271,12 +312,25 @@ function RichTextEditor({
     const editor = editorRef.current;
     if (!editor) return undefined;
 
-    editor.addEventListener("keyup", updateActiveFormats);
-    editor.addEventListener("mouseup", updateActiveFormats);
+    const handleSelectionActivity = () => {
+      const current = captureSelectionRange(editor);
+      if (current) {
+        lastSelectionRangeRef.current = current;
+      }
+      setActive({
+        bold: safeQueryCommandState("bold"),
+        italic: safeQueryCommandState("italic"),
+        underline: safeQueryCommandState("underline"),
+        ul: safeQueryCommandState("insertUnorderedList"),
+      });
+    };
+
+    editor.addEventListener("keyup", handleSelectionActivity);
+    editor.addEventListener("mouseup", handleSelectionActivity);
 
     return () => {
-      editor.removeEventListener("keyup", updateActiveFormats);
-      editor.removeEventListener("mouseup", updateActiveFormats);
+      editor.removeEventListener("keyup", handleSelectionActivity);
+      editor.removeEventListener("mouseup", handleSelectionActivity);
     };
   }, []);
 
@@ -288,6 +342,7 @@ function RichTextEditor({
     if (!isInitialized.current || editorRef.current.innerHTML !== safeValue) {
       editorRef.current.innerHTML = safeValue;
       isInitialized.current = true;
+      lastSelectionRangeRef.current = null;
     }
     lastEmittedHtmlRef.current = editorRef.current.innerHTML;
     syncEmptyState();
@@ -306,6 +361,7 @@ function RichTextEditor({
           type="button"
           variant={active.bold ? "warm" : "ghost"}
           size="icon-sm"
+          onMouseDown={preserveEditorSelectionOnMouseDown}
           onClick={() => formatText("bold")}
           aria-label="Bold"
           aria-pressed={Boolean(active.bold)}
@@ -317,6 +373,7 @@ function RichTextEditor({
           type="button"
           variant={active.italic ? "warm" : "ghost"}
           size="icon-sm"
+          onMouseDown={preserveEditorSelectionOnMouseDown}
           onClick={() => formatText("italic")}
           aria-label="Italic"
           aria-pressed={Boolean(active.italic)}
@@ -328,6 +385,7 @@ function RichTextEditor({
           type="button"
           variant={active.underline ? "warm" : "ghost"}
           size="icon-sm"
+          onMouseDown={preserveEditorSelectionOnMouseDown}
           onClick={() => formatText("underline")}
           aria-label="Underline"
           aria-pressed={Boolean(active.underline)}
@@ -340,6 +398,7 @@ function RichTextEditor({
           type="button"
           variant={active.ul ? "warm" : "ghost"}
           size="icon-sm"
+          onMouseDown={preserveEditorSelectionOnMouseDown}
           onClick={() => formatText("insertUnorderedList")}
           aria-label="Bullet list"
           aria-pressed={Boolean(active.ul)}
@@ -352,6 +411,7 @@ function RichTextEditor({
           type="button"
           variant={linkOpen ? "warm" : "ghost"}
           size="icon-sm"
+          onMouseDown={preserveEditorSelectionOnMouseDown}
           onClick={handleToggleLinkPanel}
           aria-label="Insert link"
           aria-expanded={linkOpen}
@@ -365,6 +425,7 @@ function RichTextEditor({
           type="button"
           variant="ghost"
           size="icon-sm"
+          onMouseDown={preserveEditorSelectionOnMouseDown}
           onClick={() => formatText("undo")}
           aria-label="Undo"
           title="Undo (Ctrl+Z)"
@@ -375,6 +436,7 @@ function RichTextEditor({
           type="button"
           variant="ghost"
           size="icon-sm"
+          onMouseDown={preserveEditorSelectionOnMouseDown}
           onClick={() => formatText("redo")}
           aria-label="Redo"
           title="Redo (Ctrl+Y)"
@@ -461,9 +523,13 @@ function RichTextEditor({
           }`}
           onFocus={() => {
             setIsFocused(true);
+            syncSelectionRange();
             updateActiveFormats();
           }}
-          onBlur={() => setIsFocused(false)}
+          onBlur={() => {
+            syncSelectionRange();
+            setIsFocused(false);
+          }}
           onInput={handleInput}
           suppressContentEditableWarning
         ></div>

@@ -207,7 +207,15 @@ const PersonalInfoStep = () => {
 
       {/* ── PROFILE PHOTO ────────────────────────────────────────────────── */}
       <div>
-        <Label htmlFor={fieldId("profilePhoto")} className="mb-2 block">Profile Photo</Label>
+        {supportsPhoto ? (
+          <Label htmlFor={fieldId("profilePhoto")} className="mb-2 block">
+            Profile Photo
+          </Label>
+        ) : (
+          <p className="mb-2 block font-sans text-sm leading-none font-medium text-foreground">
+            Profile Photo
+          </p>
+        )}
 
         {supportsPhoto ? (
           /* Supported — show uploader */

@@ -291,6 +291,47 @@ describe("PersonalInfoStep — label/input associations, LinkedIn/GitHub hydrati
       }
     }
   });
+
+  it("associates Profile Photo label only when the photo input is rendered and avoids dangling htmlFor on non-photo templates", async () => {
+    // 1. Photo-supporting template ("sidebar") -> <label htmlFor="..."> references the rendered file input
+    const { container: supportedContainer, unmount: unmountSupported } = render(
+      <ResumeInfoProvider>
+        <ContextSeed initialPatch={{ templateId: "sidebar" }} />
+        <PersonalInfoStep />
+      </ResumeInfoProvider>
+    );
+
+    await waitFor(() => {
+      const fileInput = supportedContainer.querySelector('input[type="file"]');
+      expect(fileInput).toBeTruthy();
+      const label = screen.getByText("Profile Photo");
+      expect(label.tagName).toBe("LABEL");
+      const forId = label.getAttribute("for");
+      expect(forId).toBeTruthy();
+      expect(document.getElementById(forId)).toBe(fileInput);
+    });
+    unmountSupported();
+
+    // 2. Non-photo template ("modern") -> visible text uses non-label element and no label has a dangling htmlFor
+    const { container: unsupportedContainer } = render(
+      <ResumeInfoProvider>
+        <ContextSeed initialPatch={{ templateId: "modern" }} />
+        <PersonalInfoStep />
+      </ResumeInfoProvider>
+    );
+
+    await waitFor(() => {
+      expect(unsupportedContainer.querySelector('input[type="file"]')).toBeNull();
+      const heading = screen.getByText("Profile Photo");
+      expect(heading.tagName).not.toBe("LABEL");
+      expect(heading.getAttribute("for")).toBeNull();
+
+      const labels = Array.from(unsupportedContainer.querySelectorAll("label[for]"));
+      for (const label of labels) {
+        expect(document.getElementById(label.getAttribute("for"))).not.toBeNull();
+      }
+    });
+  });
 });
 
 describe("SummaryStep — shared Label/Input integration, title suggestions & AI workflow", () => {
@@ -938,9 +979,14 @@ describe("SkillsStep — legacy string/mixed/malformed compatibility, hide-level
       </StepStateProvider>
     );
 
-    // Hide skill levels switch is associated with visible label and exposes role="switch" + aria-checked
+    // Hide skill levels switch is associated with visible label via aria-labelledby and exposes role="switch" + aria-checked
     const hideSwitch = screen.getByRole("switch", { name: /hide skill levels/i });
     expect(screen.getByLabelText(/hide skill levels/i)).toBe(hideSwitch);
+    const labelledById = hideSwitch.getAttribute("aria-labelledby");
+    expect(labelledById).toBeTruthy();
+    const labelEl = document.getElementById(labelledById);
+    expect(labelEl).toBeTruthy();
+    expect(labelEl.textContent).toBe("Hide skill levels");
     expect(hideSwitch.getAttribute("aria-checked")).toBe("false");
 
     // SkillLevelBar has role="group", readable level text, and aria-pressed segment buttons
@@ -988,6 +1034,36 @@ describe("SkillsStep — legacy string/mixed/malformed compatibility, hide-level
     expect(hideSwitch.getAttribute("aria-checked")).toBe("false");
     expect(latestData.hideSkillLevel).toBe(false);
     expect(screen.getByRole("group", { name: /proficiency level for typescript/i })).toBeTruthy();
+  });
+
+  it("generates distinct switch and aria-labelledby IDs across multiple SkillsStep instances", () => {
+    render(
+      <>
+        <StepStateProvider
+          initialData={{ role: "Frontend", hideSkillLevel: false, skills: [{ id: "a1", name: "React", level: 2 }], experience: [] }}
+        >
+          <SkillsStep />
+        </StepStateProvider>
+        <StepStateProvider
+          initialData={{ role: "Backend", hideSkillLevel: true, skills: [{ id: "b1", name: "Node", level: 3 }], experience: [] }}
+        >
+          <SkillsStep />
+        </StepStateProvider>
+      </>
+    );
+
+    const switches = screen.getAllByRole("switch", { name: /hide skill levels/i });
+    expect(switches).toHaveLength(2);
+    expect(switches[0].getAttribute("aria-checked")).toBe("false");
+    expect(switches[1].getAttribute("aria-checked")).toBe("true");
+
+    const switchIds = switches.map((s) => s.getAttribute("id"));
+    const labelIds = switches.map((s) => s.getAttribute("aria-labelledby"));
+    expect(new Set(switchIds).size).toBe(2);
+    expect(new Set(labelIds).size).toBe(2);
+    for (const id of labelIds) {
+      expect(document.getElementById(id)?.textContent).toBe("Hide skill levels");
+    }
   });
 });
 
@@ -1271,6 +1347,217 @@ describe("RichTextEditor (TextEditor) — accessibility, formatting onChange pro
       expect(promptSpy).not.toHaveBeenCalled();
     } finally {
       promptSpy.mockRestore();
+    }
+  });
+
+  it("preserves active editor selection on toolbar mouse clicks for Bold, Italic, Underline, and wraps selected text on link insertion", () => {
+    const selectSubstringInEditor = (editor, substring) => {
+      const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+      let node = walker.nextNode();
+      while (node) {
+        const idx = node.textContent.indexOf(substring);
+        if (idx !== -1) {
+          editor.focus();
+          const range = document.createRange();
+          range.setStart(node, idx);
+          range.setEnd(node, idx + substring.length);
+          const selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+          return range;
+        }
+        node = walker.nextNode();
+      }
+      throw new Error(`Substring "${substring}" not found in editor`);
+    };
+
+    const simulateToolbarMouseClick = (button) => {
+      const mouseDownEvent = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      button.dispatchEvent(mouseDownEvent);
+      // Emulate browser default mousedown behavior when not prevented: steal focus & clear selection
+      if (!mouseDownEvent.defaultPrevented) {
+        button.focus();
+        window.getSelection()?.removeAllRanges();
+      }
+      fireEvent.click(button);
+      return mouseDownEvent;
+    };
+
+    const originalExecCommand = document.execCommand;
+    const originalQueryCommandState = document.queryCommandState;
+    const tagByCmd = { bold: "strong", italic: "em", underline: "u" };
+
+    document.queryCommandState = vi.fn(() => false);
+    document.execCommand = vi.fn((cmd) => {
+      const tag = tagByCmd[cmd];
+      if (!tag) return false;
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0) return false;
+      const range = sel.getRangeAt(0);
+      if (range.collapsed) return false;
+      const el = document.createElement(tag);
+      el.appendChild(range.extractContents());
+      range.insertNode(el);
+      return true;
+    });
+
+    const onChange = vi.fn();
+    try {
+      render(
+        <RichTextEditor
+          value="<p>Build scalable cloud systems and view my portfolio online.</p>"
+          onChange={onChange}
+          ariaLabel="Selection preservation editor"
+        />
+      );
+
+      const editor = screen.getByRole("textbox", { name: /selection preservation editor/i });
+      const toolbar = screen.getByRole("toolbar", { name: /text formatting/i });
+      const boldBtn = within(toolbar).getByRole("button", { name: /^bold$/i });
+      const italicBtn = within(toolbar).getByRole("button", { name: /^italic$/i });
+      const underlineBtn = within(toolbar).getByRole("button", { name: /^underline$/i });
+      const linkBtn = within(toolbar).getByRole("button", { name: /^insert link$/i });
+
+      // 1. Select "scalable" and mouse-click Bold -> selection preserved, text wrapped in <strong>
+      selectSubstringInEditor(editor, "scalable");
+      const boldDown = simulateToolbarMouseClick(boldBtn);
+      expect(boldDown.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(editor);
+      expect(editor.querySelector("strong")?.textContent).toBe("scalable");
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenLastCalledWith(editor.innerHTML);
+
+      // 2. Select "cloud" and mouse-click Italic -> selection preserved, text wrapped in <em>
+      selectSubstringInEditor(editor, "cloud");
+      const italicDown = simulateToolbarMouseClick(italicBtn);
+      expect(italicDown.defaultPrevented).toBe(true);
+      expect(editor.querySelector("em")?.textContent).toBe("cloud");
+      expect(onChange).toHaveBeenCalledTimes(2);
+
+      // 3. Select "systems" and mouse-click Underline -> selection preserved, text wrapped in <u>
+      selectSubstringInEditor(editor, "systems");
+      const underlineDown = simulateToolbarMouseClick(underlineBtn);
+      expect(underlineDown.defaultPrevented).toBe(true);
+      expect(editor.querySelector("u")?.textContent).toBe("systems");
+      expect(onChange).toHaveBeenCalledTimes(3);
+
+      // 4. Select "my portfolio" and mouse-click Insert link -> wraps selected text rather than appending URL
+      selectSubstringInEditor(editor, "my portfolio");
+      const linkDown = simulateToolbarMouseClick(linkBtn);
+      expect(linkDown.defaultPrevented).toBe(true);
+
+      const urlInput = screen.getByLabelText(/link url/i);
+      expect(document.activeElement).toBe(urlInput);
+
+      // Unsafe protocol still rejected and leaves selected text untouched
+      fireEvent.change(urlInput, { target: { value: "javascript:alert(1)" } });
+      fireEvent.click(screen.getByRole("button", { name: /^insert$/i }));
+      expect(screen.getByRole("alert")).toBeTruthy();
+      expect(editor.querySelector("a")).toBeNull();
+      expect(onChange).toHaveBeenCalledTimes(3);
+
+      // Valid HTTPS URL wraps "my portfolio" in place
+      fireEvent.change(urlInput, { target: { value: "https://example.com/portfolio" } });
+      fireEvent.click(screen.getByRole("button", { name: /^insert$/i }));
+
+      expect(onChange).toHaveBeenCalledTimes(4);
+      const anchor = editor.querySelector('a[href="https://example.com/portfolio"]');
+      expect(anchor).not.toBeNull();
+      expect(anchor.textContent).toBe("my portfolio");
+      expect(anchor.getAttribute("target")).toBe("_blank");
+      expect(anchor.getAttribute("rel")).toBe("noopener noreferrer");
+      expect(editor.textContent).toBe("Build scalable cloud systems and view my portfolio online.");
+      expect(onChange).toHaveBeenLastCalledWith(editor.innerHTML);
+    } finally {
+      document.execCommand = originalExecCommand;
+      document.queryCommandState = originalQueryCommandState;
+    }
+  });
+
+  it("keeps toolbar buttons keyboard-focusable and restores saved selection when activated via keyboard", () => {
+    const selectSubstring = (editor, substring) => {
+      const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+      let node = walker.nextNode();
+      while (node) {
+        const idx = node.textContent.indexOf(substring);
+        if (idx !== -1) {
+          editor.focus();
+          const range = document.createRange();
+          range.setStart(node, idx);
+          range.setEnd(node, idx + substring.length);
+          const selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+          fireEvent.keyUp(editor);
+          return range;
+        }
+        node = walker.nextNode();
+      }
+      throw new Error(`Substring "${substring}" not found`);
+    };
+
+    const originalExecCommand = document.execCommand;
+    const originalQueryCommandState = document.queryCommandState;
+    document.queryCommandState = vi.fn(() => false);
+    document.execCommand = vi.fn((cmd) => {
+      if (cmd !== "bold") return false;
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0) return false;
+      const range = sel.getRangeAt(0);
+      if (range.collapsed) return false;
+      const strong = document.createElement("strong");
+      strong.appendChild(range.extractContents());
+      range.insertNode(strong);
+      return true;
+    });
+
+    const onChange = vi.fn();
+    try {
+      render(
+        <RichTextEditor
+          value="<p>Read the engineering blog today.</p>"
+          onChange={onChange}
+          ariaLabel="Keyboard editor"
+        />
+      );
+
+      const editor = screen.getByRole("textbox", { name: /keyboard editor/i });
+      const toolbar = screen.getByRole("toolbar", { name: /text formatting/i });
+      const boldBtn = within(toolbar).getByRole("button", { name: /^bold$/i });
+      const linkBtn = within(toolbar).getByRole("button", { name: /^insert link$/i });
+
+      // Keyboard user selects text, tabs to Bold button (editor blurs & clears live selection), and activates Bold
+      selectSubstring(editor, "engineering blog");
+      fireEvent.blur(editor);
+      window.getSelection()?.removeAllRanges();
+      boldBtn.focus();
+      expect(document.activeElement).toBe(boldBtn);
+
+      fireEvent.click(boldBtn);
+      expect(editor.querySelector("strong")?.textContent).toBe("engineering blog");
+      expect(onChange).toHaveBeenCalledTimes(1);
+
+      // Keyboard user selects "Read", tabs to Insert link button, activates it, and inserts link via Enter
+      selectSubstring(editor, "Read");
+      fireEvent.blur(editor);
+      window.getSelection()?.removeAllRanges();
+      linkBtn.focus();
+      expect(document.activeElement).toBe(linkBtn);
+
+      fireEvent.click(linkBtn);
+      const urlInput = screen.getByLabelText(/link url/i);
+      expect(document.activeElement).toBe(urlInput);
+      fireEvent.change(urlInput, { target: { value: "https://blog.example.com" } });
+      fireEvent.keyDown(urlInput, { key: "Enter" });
+
+      const anchor = editor.querySelector('a[href="https://blog.example.com"]');
+      expect(anchor).not.toBeNull();
+      expect(anchor.textContent).toBe("Read");
+      expect(editor.textContent).toBe("Read the engineering blog today.");
+      expect(onChange).toHaveBeenCalledTimes(2);
+    } finally {
+      document.execCommand = originalExecCommand;
+      document.queryCommandState = originalQueryCommandState;
     }
   });
 });
