@@ -1024,4 +1024,142 @@ describe("Auth.jsx — Google OAuth loading state & cancellation recovery", () =
     removeWindowSpy.mockRestore();
     removeDocSpy.mockRestore();
   });
+
+  it("ignores visibility changes while signInWithOAuth is still pending before a redirect URL is received", async () => {
+    let resolveOAuth;
+    mockState.signInWithOAuth.mockImplementation(
+      () => new Promise((res) => { resolveOAuth = res; })
+    );
+
+    renderAuth();
+    const googleBtn = screen.getByRole("button", { name: /continue with google/i });
+    fireEvent.click(googleBtn);
+
+    expect(googleBtn.disabled).toBe(true);
+    expect(googleBtn.textContent).toContain("Redirecting to Google");
+
+    // User switches tabs and returns BEFORE Supabase resolves with a redirect URL
+    await act(async () => {
+      setVisibilityState("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await act(async () => {
+      setVisibilityState("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    // OAuth loading must NOT be cleared prematurely while initiation is still pending
+    expect(googleBtn.disabled).toBe(true);
+    expect(googleBtn.textContent).toContain("Redirecting to Google");
+
+    // Resolve with a valid redirect URL -> redirect is now pending
+    await act(async () => {
+      resolveOAuth({
+        data: { provider: "google", url: "https://accounts.google.com/o/oauth2/v2/auth" },
+        error: null,
+      });
+    });
+    expect(googleBtn.disabled).toBe(true);
+
+    // Once redirect is pending, a subsequent hidden -> visible return DOES clear loading
+    await act(async () => {
+      setVisibilityState("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(googleBtn.disabled).toBe(true);
+
+    await act(async () => {
+      setVisibilityState("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(googleBtn.disabled).toBe(false);
+    expect(googleBtn.textContent).toContain("Continue with Google");
+  });
+
+  it("isolates a stale rejected OAuth request R1 so it cannot clear a newer R2 attempt", async () => {
+    let rejectR1;
+    let resolveR2;
+    mockState.signInWithOAuth
+      .mockImplementationOnce(() => new Promise((_res, rej) => { rejectR1 = rej; }))
+      .mockImplementationOnce(() => new Promise((res) => { resolveR2 = res; }));
+
+    renderAuth();
+    // 1. Start R1 in Sign In
+    fireEvent.click(screen.getByRole("button", { name: /continue with google/i }));
+    expect(mockState.signInWithOAuth).toHaveBeenCalledTimes(1);
+
+    // 2. Invalidate R1 by switching to Sign Up
+    fireEvent.click(screen.getByRole("button", { name: /^sign up$/i }));
+    const signUpGoogleBtn = screen.getByRole("button", { name: /continue with google/i });
+    expect(signUpGoogleBtn.disabled).toBe(false);
+
+    // 3. Start R2 in Sign Up
+    fireEvent.click(signUpGoogleBtn);
+    expect(mockState.signInWithOAuth).toHaveBeenCalledTimes(2);
+    expect(signUpGoogleBtn.disabled).toBe(true);
+    expect(signUpGoogleBtn.textContent).toContain("Redirecting to Google");
+
+    // 4. Reject stale R1 -> must NOT clear R2's loading state or display an error
+    await act(async () => {
+      rejectR1(new Error("Stale R1 network failure"));
+    });
+    expect(signUpGoogleBtn.disabled).toBe(true);
+    expect(signUpGoogleBtn.textContent).toContain("Redirecting to Google");
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // 5. R2 still completes normally and can recover on bfcache Back
+    await act(async () => {
+      resolveR2({
+        data: { provider: "google", url: "https://accounts.google.com/o/oauth2/v2/auth" },
+        error: null,
+      });
+    });
+    expect(signUpGoogleBtn.disabled).toBe(true);
+  });
+
+  it("rejects javascript: and malformed redirect URLs, clears loading, shows safe error, and allows retry", async () => {
+    mockState.signInWithOAuth
+      .mockResolvedValueOnce({
+        data: { provider: "google", url: "javascript:alert(1)" },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: { provider: "google", url: "not a valid url" },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: { provider: "google", url: "https://accounts.google.com/o/oauth2/v2/auth" },
+        error: null,
+      });
+
+    renderAuth();
+    const googleBtn = screen.getByRole("button", { name: /continue with google/i });
+
+    // javascript: URL rejected
+    fireEvent.click(googleBtn);
+    await waitFor(() => {
+      expect(googleBtn.disabled).toBe(false);
+      expect(screen.getByRole("alert").textContent).toContain(
+        "Unable to start sign-in with this provider right now"
+      );
+    });
+    expect(screen.queryByText(/javascript:/i)).toBeNull();
+
+    // Malformed URL rejected
+    fireEvent.click(googleBtn);
+    await waitFor(() => {
+      expect(googleBtn.disabled).toBe(false);
+      expect(screen.getByRole("alert").textContent).toContain(
+        "Unable to start sign-in with this provider right now"
+      );
+    });
+
+    // Retry succeeds with valid HTTPS URL
+    fireEvent.click(googleBtn);
+    await waitFor(() => {
+      expect(googleBtn.disabled).toBe(true);
+      expect(googleBtn.textContent).toContain("Redirecting to Google");
+    });
+    expect(mockState.signInWithOAuth).toHaveBeenCalledTimes(3);
+  });
 });

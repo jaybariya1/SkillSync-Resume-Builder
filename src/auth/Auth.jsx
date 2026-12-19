@@ -151,7 +151,7 @@ export default function Auth() {
     };
 
     const handleVisibilityChange = () => {
-      if (oauthInFlightRef.current === null && !oauthRedirectPendingRef.current) {
+      if (!oauthRedirectPendingRef.current) {
         return;
       }
       if (document.visibilityState === "hidden") {
@@ -316,7 +316,6 @@ export default function Auth() {
     const epoch = otpEpochRef.current;
     const reqId = ++requestSeqRef.current;
     submitInFlightRef.current = reqId;
-    resetOAuthState();
     setIsLoading(true);
     setErrors({});
     setOtpNotice("");
