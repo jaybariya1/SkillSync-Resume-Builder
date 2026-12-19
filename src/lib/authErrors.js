@@ -15,6 +15,7 @@ const VALID_CONTEXTS = new Set([
   "forgot",
   "reset",
   "recovery_url",
+  "oauth_callback",
 ]);
 
 const UNVERIFIED_EMAIL_CODES = new Set(["email_not_confirmed"]);
@@ -44,6 +45,7 @@ const FALLBACK_MESSAGES = {
   forgot: "Unable to send a password reset link right now. Please try again.",
   reset: "Unable to update your password. Please request a new reset link.",
   recovery_url: "Your password reset link is invalid or has expired. Please request a new reset link.",
+  oauth_callback: "Unable to complete sign-in. Please try again.",
 };
 
 const CODE_MESSAGES = {
@@ -87,6 +89,24 @@ const CONTEXT_CODE_OVERRIDES = {
   },
   forgot: {
     user_not_found: FALLBACK_MESSAGES.forgot,
+  },
+  oauth_callback: {
+    access_denied: "Sign-in was cancelled. You can try again anytime.",
+    provider_disabled:
+      "This sign-in provider is currently unavailable. Please try another method.",
+    unsupported_provider:
+      "This sign-in provider is currently unavailable. Please try another method.",
+    identity_already_exists:
+      "This account could not be linked automatically. Please sign in using your existing method.",
+    manual_linking_disabled:
+      "This account could not be linked automatically. Please sign in using your existing method.",
+    flow_state_expired: "Your sign-in session has expired. Please try again.",
+    flow_state_not_found: "Your sign-in session has expired. Please try again.",
+    bad_oauth_state: "Your sign-in session has expired. Please try again.",
+    bad_oauth_callback: "Your sign-in session has expired. Please try again.",
+    server_error: "The sign-in provider is temporarily unavailable. Please try again later.",
+    temporarily_unavailable:
+      "The sign-in provider is temporarily unavailable. Please try again later.",
   },
 };
 
@@ -202,5 +222,24 @@ export function formatRecoveryUrlError({ error, errorCode } = {}) {
   return formatAuthError(
     { code: normalizedErrorCode || normalizedError },
     "recovery_url"
+  );
+}
+
+/**
+ * Sanitize OAuth callback error codes extracted from URL query/hash params.
+ * Intentionally ignores raw `error_description` to prevent spoofing or leaks.
+ * Returns an empty string when neither `error` nor `errorCode` is present.
+ */
+export function formatOAuthCallbackError({ error, errorCode } = {}) {
+  const normalizedErrorCode = normalizeCode(errorCode);
+  const normalizedError = normalizeCode(error);
+
+  if (!normalizedErrorCode && !normalizedError) {
+    return "";
+  }
+
+  return formatAuthError(
+    { code: normalizedErrorCode || normalizedError },
+    "oauth_callback"
   );
 }

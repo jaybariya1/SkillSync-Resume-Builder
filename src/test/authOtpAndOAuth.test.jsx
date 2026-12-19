@@ -798,7 +798,7 @@ describe("Auth.jsx — Google OAuth loading state & cancellation recovery", () =
     await waitFor(() => {
       expect(mockState.signInWithOAuth).toHaveBeenCalledWith({
         provider: "google",
-        options: { redirectTo: `${window.location.origin}/dashboard` },
+        options: { redirectTo: `${window.location.origin}/auth/callback` },
       });
     });
 

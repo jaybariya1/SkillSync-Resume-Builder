@@ -5,7 +5,7 @@ import {
   ArrowRight, ShieldCheck, CheckCircle2,
 } from "lucide-react";
 import { supabase } from "../lib/supabaseClient.js";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
 import BrandLogo from "../components/navigation/BrandLogo.jsx";
 import {
@@ -88,7 +88,12 @@ export default function Auth() {
   const oauthSawHiddenRef = useRef(false);
   const cooldownTimerRef = useRef(null);
   const navigate = useNavigate();
+  const location = useLocation();
   const auth = useAuth();
+  const callbackAuthError =
+    typeof location.state?.authError === "string" && location.state.authError.trim()
+      ? location.state.authError.trim()
+      : "";
 
   const resetOAuthState = useCallback(() => {
     oauthInFlightRef.current = null;
@@ -174,6 +179,12 @@ export default function Auth() {
       navigate("/reset-password", { replace: true });
     }
   }, [auth?.isRecovery, navigate]);
+
+  useEffect(() => {
+    if (!callbackAuthError) return;
+    setErrors((prev) => ({ ...prev, general: callbackAuthError }));
+    navigate(location.pathname + location.search, { replace: true, state: null });
+  }, [callbackAuthError, location.pathname, location.search, navigate]);
 
   const enterVerificationView = useCallback((email, reason = "signup") => {
     otpEpochRef.current += 1;
@@ -425,7 +436,7 @@ export default function Auth() {
     try {
       const { data, error } = await supabase.auth.signInWithOAuth({
         provider,
-        options: { redirectTo: `${window.location.origin}/dashboard` },
+        options: { redirectTo: `${window.location.origin}/auth/callback` },
       });
 
       if (!mountedRef.current || oauthInFlightRef.current !== reqId) return;
